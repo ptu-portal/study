@@ -605,9 +605,9 @@ function contentPage() {
       <label class="btn">${c.bg ? "Replace photo" : "Upload photo"}<input type="file" accept="image/jpeg,image/png,image/webp" data-admin-bg hidden></label>
       ${c.bg ? `<button type="button" class="btn" data-admin="bg-remove">Remove photo</button>` : ""}</div>
       ${c.bg ? `<p class="muted small">Tip: drag the photo inside the preview to place it.</p>
-      <div class="f3"><label>Left / right <output id="bgx-out">${c.bgX}</output>%<input type="range" data-g="bgX" min="0" max="100" step="1" value="${c.bgX}"></label>
-      <label>Up / down <output id="bgy-out">${c.bgY}</output>%<input type="range" data-g="bgY" min="0" max="100" step="1" value="${c.bgY}"></label>
-      <label>Zoom <output id="bgz-out">${c.bgZoom}</output>%<input type="range" data-g="bgZoom" min="100" max="300" step="5" value="${c.bgZoom}"></label></div>
+      <div class="f3"><label><span>Left / right <output id="bgx-out">${c.bgX}</output>%</span><input type="range" data-g="bgX" min="0" max="100" step="1" value="${c.bgX}"></label>
+      <label><span>Up / down <output id="bgy-out">${c.bgY}</output>%</span><input type="range" data-g="bgY" min="0" max="100" step="1" value="${c.bgY}"></label>
+      <label><span>Zoom <output id="bgz-out">${c.bgZoom}</output>%</span><input type="range" data-g="bgZoom" min="100" max="300" step="5" value="${c.bgZoom}"></label></div>
       <div><button type="button" class="btn sm" data-admin="bg-center">Centre the photo</button></div>` : ""}
       ${c.bg ? `<label><span>How much colour covers the photo: <output id="tint-out">${c.tint}</output>%</span><input type="range" data-g="tint" min="0" max="95" step="5" value="${c.tint}"><small class="muted">Higher makes the text easier to read.</small></label>` : ""}
     </fieldset>
