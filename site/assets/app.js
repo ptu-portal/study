@@ -228,10 +228,11 @@ function header(title, sub = "", right = "", back = "") {
 
 // ------------------------------------------------------------------ login view
 // Left half of the sign-in page. Also used for the live preview in Admin > Site content.
-function heroStyle(c) {
-  const bg = c.bg ? `;background-image:linear-gradient(color-mix(in srgb,${c.color} ${c.tint}%,transparent),color-mix(in srgb,${c.color} ${c.tint}%,transparent)),url(${c.bg});background-size:cover;background-position:center` : "";
-  return `--hero:${c.color};--hero-accent:${c.accent}${bg}`;
+function heroStyle(c) { return `--hero:${c.color};--hero-accent:${c.accent}`; }
+function heroBgHtml(c) {
+  return c.bg ? `<img class="hero-bg" src="${esc(c.bg)}" alt="" style="${bgImgStyle(c)}"><div class="hero-tint" style="background:color-mix(in srgb,${c.color} ${c.tint}%,transparent)"></div>` : "";
 }
+const bgImgStyle = (c) => `object-position:${c.bgX}% ${c.bgY}%;transform:scale(${c.bgZoom / 100});transform-origin:${c.bgX}% ${c.bgY}%`;
 const LINK_OK = /^(https:\/\/|http:\/\/|mailto:|tel:|#)/i;
 function blockHtml(b) {
   if (!b.show) return "";
@@ -248,7 +249,7 @@ function blockHtml(b) {
   return "";
 }
 function heroHtml(c) {
-  return `<section class="login-hero va-${c.valign}" style="${heroStyle(c)}"><div class="hero-inner">${c.blocks.map(blockHtml).join("")}</div></section>`;
+  return `<section class="login-hero va-${c.valign}${c.bg ? " has-bg" : ""}" style="${heroStyle(c)}">${heroBgHtml(c)}<div class="hero-inner">${c.blocks.map(blockHtml).join("")}</div></section>`;
 }
 function renderLogin(err = "") {
   const sc = S.site || siteContent(null);

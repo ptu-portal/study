@@ -678,3 +678,9 @@ div.link-row { cursor: default; }
 .line-row { display: grid; grid-template-columns: 120px 1fr auto auto; gap: 8px; align-items: end; }
 @media (max-width: 700px) { .line-row { grid-template-columns: 1fr 1fr; } }
 .blk-list { display: grid; gap: 12px; }
+
+.hero-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+.hero-tint { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.login-hero::after { z-index: 0; }
+.site-edit .preview .has-bg { cursor: grab; touch-action: none; }
+.site-edit .preview .has-bg.dragging { cursor: grabbing; }

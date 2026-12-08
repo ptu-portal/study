@@ -31,10 +31,11 @@ export const SITE_DEFAULTS = {
       { icon: "check", text: "Every lesson's mark, with an early warning before it becomes a problem", show: true },
       { icon: "lock", text: "Only you, your teachers and the Academic Office can see your attendance", show: true }] },
   ],
-  color: "#145a47", accent: "#c98a12", bg: "", tint: 70, valign: "middle",
+  color: "#145a47", accent: "#c98a12", bg: "", tint: 70, bgX: 50, bgY: 50, bgZoom: 100, valign: "middle",
   formTitle: "Sign in", hint: "Students sign in with their group and number (for example 308-01). Your login details come from the Academic Office.",
 };
 const HEX = /^#[0-9a-f]{6}$/i, IMG = /^data:image\/(jpeg|png|webp);base64,/;
+const num = (v, lo, hi, d) => (v !== "" && v != null && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
 const pick = (v, list, d) => (list.includes(v) ? v : d);
 const txt = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const safeUrl = (u) => { u = txt(u, 300); return /^(https:\/\/|http:\/\/|mailto:|tel:|#)/i.test(u) ? u : ""; };
@@ -66,6 +67,7 @@ export function siteContent(raw) {
   return {
     blocks, color: HEX.test(r.color) ? r.color : d.color, accent: HEX.test(r.accent) ? r.accent : d.accent,
     bg: IMG.test(r.bg) ? r.bg : "", tint: Number.isFinite(Number(r.tint)) ? Math.min(100, Math.max(0, Number(r.tint))) : d.tint,
+    bgX: num(r.bgX, 0, 100, 50), bgY: num(r.bgY, 0, 100, 50), bgZoom: num(r.bgZoom, 100, 300, 100),
     valign: pick(r.valign, ["top", "middle", "bottom"], d.valign),
     formTitle: typeof r.formTitle === "string" ? txt(r.formTitle, 40) : d.formTitle, hint: typeof r.hint === "string" ? txt(r.hint, 300) : d.hint,
   };

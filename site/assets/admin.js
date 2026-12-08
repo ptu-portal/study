@@ -604,7 +604,12 @@ function contentPage() {
       ${c.bg ? `<img src="${esc(c.bg)}" alt="Current background photo">` : `<span class="muted">No photo. The background colour is used.</span>`}
       <label class="btn">${c.bg ? "Replace photo" : "Upload photo"}<input type="file" accept="image/jpeg,image/png,image/webp" data-admin-bg hidden></label>
       ${c.bg ? `<button type="button" class="btn" data-admin="bg-remove">Remove photo</button>` : ""}</div>
-      ${c.bg ? `<label>How much colour covers the photo: <output id="tint-out">${c.tint}</output>%<input type="range" data-g="tint" min="0" max="95" step="5" value="${c.tint}"><small class="muted">Higher makes the text easier to read.</small></label>` : ""}
+      ${c.bg ? `<p class="muted small">Tip: drag the photo inside the preview to place it.</p>
+      <div class="f3"><label>Left / right <output id="bgx-out">${c.bgX}</output>%<input type="range" data-g="bgX" min="0" max="100" step="1" value="${c.bgX}"></label>
+      <label>Up / down <output id="bgy-out">${c.bgY}</output>%<input type="range" data-g="bgY" min="0" max="100" step="1" value="${c.bgY}"></label>
+      <label>Zoom <output id="bgz-out">${c.bgZoom}</output>%<input type="range" data-g="bgZoom" min="100" max="300" step="5" value="${c.bgZoom}"></label></div>
+      <div><button type="button" class="btn sm" data-admin="bg-center">Centre the photo</button></div>` : ""}
+      ${c.bg ? `<label><span>How much colour covers the photo: <output id="tint-out">${c.tint}</output>%</span><input type="range" data-g="tint" min="0" max="95" step="5" value="${c.tint}"><small class="muted">Higher makes the text easier to read.</small></label>` : ""}
     </fieldset>
     <h3>Sign-in box</h3>
     <div class="f2"><label>Title<input data-g="formTitle" value="${esc(c.formTitle)}" maxlength="40"></label>
@@ -619,6 +624,8 @@ function refreshPreview() {
   document.getElementById("content-preview").innerHTML = C.heroHtml(c);
   const w = document.getElementById("cwarn"), t = contrastWarn(c); w.hidden = !t; w.textContent = t;
   const o = document.getElementById("tint-out"); if (o) o.textContent = c.tint;
+  for (const [id, v] of [["bgx-out", c.bgX], ["bgy-out", c.bgY], ["bgz-out", c.bgZoom]]) { const e = document.getElementById(id); if (e) e.textContent = v; }
+  document.querySelector("#content-preview .login-hero")?.classList.toggle("has-bg", !!c.bg);
 }
 function editField(el) {  // a form control changed: write it into the draft and refresh the preview
   const val = el.type === "checkbox" ? el.checked : el.type === "range" ? Number(el.value) : el.value;
@@ -647,6 +654,7 @@ function shrinkImage(file, max = 1600, keepAlpha = false) {
 const newId = () => "b" + Math.random().toString(36).slice(2, 8);
 function contentClick(a, b) {  // returns true when handled
   if (a === "bg-remove") { SC.bg = ""; C.render(); return true; }
+  if (a === "bg-center") { SC.bgX = 50; SC.bgY = 50; SC.bgZoom = 100; C.render(); return true; }
   if (a === "blk-add") { SC.blocks.push({ id: newId(), show: true, ...NEW_BLOCK[b.dataset.type]() }); C.render(); return true; }
   if (a === "blk-del") { SC.blocks = SC.blocks.filter((x) => x.id !== b.dataset.b); C.render(); return true; }
   if (a === "blk-move") { const i = SC.blocks.findIndex((x) => x.id === b.dataset.b); moveBlock(b.dataset.b, i + Number(b.dataset.d)); return true; }
@@ -975,6 +983,20 @@ export function bindAdmin(app) {
   app.addEventListener("click", onClick);
   app.addEventListener("submit", onSubmit);
   app.addEventListener("change", onChange);
+  let pan = null;
+  app.addEventListener("pointerdown", (e) => {
+    const h = SC && e.target.closest("#content-preview .login-hero.has-bg"); if (!h || e.button) return;
+    pan = { x: e.clientX, y: e.clientY, bx: Number(SC.bgX), by: Number(SC.bgY), r: h.getBoundingClientRect(), h }; h.classList.add("dragging"); h.setPointerCapture?.(e.pointerId); e.preventDefault();
+  });
+  app.addEventListener("pointermove", (e) => {
+    if (!pan) return; const k = 100 / (Number(SC.bgZoom) / 100);
+    SC.bgX = Math.round(Math.min(100, Math.max(0, pan.bx - (e.clientX - pan.x) / pan.r.width * k))); SC.bgY = Math.round(Math.min(100, Math.max(0, pan.by - (e.clientY - pan.y) / pan.r.height * k)));
+    for (const [k2, v] of [["bgX", SC.bgX], ["bgY", SC.bgY]]) { const inp = document.querySelector(`[data-g=${k2}]`); if (inp) inp.value = v; }
+    const im = document.querySelector("#content-preview .hero-bg"); if (im) { im.style.objectPosition = `${SC.bgX}% ${SC.bgY}%`; im.style.transformOrigin = `${SC.bgX}% ${SC.bgY}%`; }
+    for (const [id, v] of [["bgx-out", SC.bgX], ["bgy-out", SC.bgY]]) { const o = document.getElementById(id); if (o) o.textContent = v; }
+  });
+  const endPan = () => { if (pan) { pan.h.classList.remove("dragging"); pan = null; } };
+  app.addEventListener("pointerup", endPan); app.addEventListener("pointercancel", endPan);
   let dragId = null;
   app.addEventListener("dragstart", (e) => { const g = e.target.closest("[data-drag]"); if (!g) return; dragId = g.dataset.drag; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragId); });
   app.addEventListener("dragover", (e) => { const c = dragId && e.target.closest("[data-card]"); if (!c) return; e.preventDefault(); document.querySelectorAll(".blk-card.drop").forEach((x) => x.classList.remove("drop")); c.classList.add("drop"); });
