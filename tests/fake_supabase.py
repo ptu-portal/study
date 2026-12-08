@@ -205,6 +205,7 @@ class H(SimpleHTTPRequestHandler):
                 if method == "POST" and "/rpc/" in p.path:
                     fn = p.path.split("/rpc/")[1]
                     args = self.body() or {}
+                    args = {k: (Jsonb(v) if isinstance(v, (dict, list)) else v) for k, v in args.items()}
                     named = sql.SQL(",").join(sql.SQL("{} => %s").format(ident(k)) for k in args)
                     rs = c.execute("select bool_or(proretset) from pg_proc where pronamespace = 'portal'::regnamespace and proname = %s", (fn,)).fetchone()[0]
                     if rs:

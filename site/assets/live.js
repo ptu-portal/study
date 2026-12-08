@@ -19,6 +19,29 @@ export async function addSession(module, date, time, type) { const { data, error
 export async function staffChanges() { const { data, error } = await sb.rpc("staff_lesson_changes"); if (error) throw error; return data || []; }
 export async function teacherRemoveModule(id) { const { error } = await sb.rpc("teacher_remove_module", { p_module: id }); if (error) throw error; }
 
+// Wording and look of the sign-in page. Admin can change it (Admin > Site content); these are the defaults.
+export const SITE_DEFAULTS = {
+  name: "PTU Portal", institution: "Pharmaceutical Technical University",
+  headline: "Where your next class is, and how your attendance is going.",
+  lines: ["Your week: times, rooms and teachers", "Every lesson's mark, with an early warning before it becomes a problem", "Only you, your teachers and the Academic Office can see your attendance"],
+  color: "#145a47", accent: "#c98a12", bg: "", tint: 70,
+};
+const HEX = /^#[0-9a-f]{6}$/i;
+export function siteContent(raw) {
+  const r = raw && typeof raw === "object" ? raw : {}, d = SITE_DEFAULTS, t = (v, k) => (typeof v === "string" && v.trim() ? v.trim().slice(0, k) : null);
+  return {
+    name: t(r.name, 40) || d.name, institution: t(r.institution, 80) || d.institution, headline: t(r.headline, 140) || d.headline,
+    lines: d.lines.map((x, i) => t(Array.isArray(r.lines) ? r.lines[i] : null, 140) || x),
+    color: HEX.test(r.color) ? r.color : d.color, accent: HEX.test(r.accent) ? r.accent : d.accent,
+    bg: typeof r.bg === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(r.bg) ? r.bg : "",
+    tint: Number.isFinite(Number(r.tint)) ? Math.min(100, Math.max(0, Number(r.tint))) : d.tint,
+  };
+}
+export async function getSiteContent() {
+  try { const { data, error } = await sb.rpc("site_content"); if (error) throw error; return siteContent(data); } catch { return siteContent(null); }
+}
+export async function setSiteContent(c) { const { error } = await sb.rpc("set_site_content", { p_content: c }); if (error) throw error; }
+
 export function initLive(meta) {
   cfg = meta.supabase;
   // eslint-disable-next-line no-undef

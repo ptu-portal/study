@@ -73,6 +73,17 @@ with psycopg.connect(dsn) as conn:
     check("every teacher sees changes to other groups' lessons", any(r[0] == other_lesson for r in q("select id from portal.staff_lesson_changes()", uid=tea)))
     check("students don't get the staff change list", len(q("select id from portal.staff_lesson_changes()", uid=stu)) == 0)
     conn.rollback()
+    check("anonymous can read the sign-in page content", q("select portal.site_content()", role="anon")[0][0] is not None)
+    for who, uid in (("student", stu), ("teacher", tea)):
+        try:
+            q("select portal.set_site_content('{\"name\":\"x\"}'::jsonb)", uid=uid); check(f"{who} cannot change the sign-in page", False)
+        except psycopg.Error:
+            check(f"{who} cannot change the sign-in page", True)
+    try:
+        q("select portal.set_site_content('{}'::jsonb)", role="anon"); check("anonymous cannot change the sign-in page", False)
+    except psycopg.Error:
+        check("anonymous cannot change the sign-in page", True)
+    check("service role can change the sign-in page", q("select portal.set_site_content('{}'::jsonb)", role="service_role") is not None)
 
 print(f"\n{'ALL PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

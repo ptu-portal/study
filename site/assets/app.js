@@ -3,7 +3,7 @@
 // bundle (site/data/u/<hash>.json) that only that account's password can decrypt.
 
 import { adminView, bindAdmin, invalidateAdmin } from "./admin.js";
-import { teacherAllModules, teacherAddModule, teacherRemoveModule, moveOptions, moveLesson, undoMove, addSession, staffChanges } from "./live.js";
+import { teacherAllModules, teacherAddModule, teacherRemoveModule, moveOptions, moveLesson, undoMove, addSession, staffChanges, getSiteContent, siteContent } from "./live.js";
 import { initLive, liveLogin, liveHasSession, liveLogout, loadLive, loadModuleMarks, saveSession, changePassword, CHAR_TO_CODE } from "./live.js";
 
 const STORE_KEY = "ptu.session.v1";
@@ -225,19 +225,28 @@ function header(title, sub = "", right = "", back = "") {
 }
 
 // ------------------------------------------------------------------ login view
+// Left half of the sign-in page. Also used for the live preview in Admin > Site content.
+function heroStyle(c) {
+  const bg = c.bg ? `;background-image:linear-gradient(color-mix(in srgb,${c.color} ${c.tint}%,transparent),color-mix(in srgb,${c.color} ${c.tint}%,transparent)),url(${c.bg});background-size:cover;background-position:center` : "";
+  return `--hero:${c.color};--hero-accent:${c.accent}${bg}`;
+}
+function heroHtml(c) {
+  return `<section class="login-hero" style="${heroStyle(c)}">
+      <div class="brand big">${logo()}<div><strong>${esc(c.name)}</strong><small>${esc(c.institution)}</small></div></div>
+      <h2>${esc(c.headline)}</h2>
+      <ul class="hero-list">
+        <li>${icon("calendar")}<span>${esc(c.lines[0])}</span></li>
+        <li>${icon("check")}<span>${esc(c.lines[1])}</span></li>
+        <li>${icon("lock")}<span>${esc(c.lines[2])}</span></li>
+      </ul>
+    </section>`;
+}
 function renderLogin(err = "") {
-  document.title = "Sign in · PTU Portal";
+  const sc = S.site || siteContent(null);
+  document.title = `Sign in · ${sc.name}`;
   app.innerHTML = `
   <div class="login-wrap">
-    <section class="login-hero">
-      <div class="brand big">${logo()}<div><strong>PTU Portal</strong><small>${esc(S.meta?.institution || "Pharmaceutical Technical University")}</small></div></div>
-      <h2>Where your next class is, and how your attendance is going.</h2>
-      <ul class="hero-list">
-        <li>${icon("calendar")}<span>Your week: times, rooms and teachers</span></li>
-        <li>${icon("check")}<span>Every lesson's mark, with an early warning before it becomes a problem</span></li>
-        <li>${icon("lock")}<span>Only you, your teachers and the Academic Office can see your attendance</span></li>
-      </ul>
-    </section>
+    ${heroHtml(sc)}
     <section class="login-card">
       <form id="login-form" autocomplete="on" novalidate>
         <h1>Sign in</h1>
@@ -1123,7 +1132,7 @@ function render() {
 }
 
 const ADMIN_CTX = {
-  S, header, notFound, toast,
+  S, header, notFound, toast, heroHtml,
   render: () => render(),
   reload: async () => { invalidateAdmin(); S.b = await loadLive(); S.idx = buildIndex(S.b); render(); },
 };
@@ -1246,6 +1255,7 @@ window.addEventListener("hashchange", () => {
   if (S.meta.supabase?.url) {
     S.live = true;
     initLive(S.meta);
+    S.site = await Promise.race([getSiteContent(), new Promise((r) => setTimeout(() => r(siteContent(null)), 2500))]);
     if (await liveHasSession()) {
       try { return start(await loadLive()); } catch { await liveLogout(); }
     }

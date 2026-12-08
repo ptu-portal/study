@@ -2,7 +2,7 @@
 // signed-in administrator (row-level security allows admins everything, nobody else).
 import { parseAttendanceWorkbook, parseTimetableWorkbook, parseTimetableJson, buildDataset, newPassword } from "./importers.js";
 import { planImport, applyPlan } from "./sync.js";
-import { getClient } from "./live.js";
+import { getClient, getSiteContent, setSiteContent, siteContent } from "./live.js";
 
 let A = null;          // cached admin data
 let loading = null;
@@ -18,7 +18,7 @@ const SECTIONS = [
   ["students", "People", [["students", "Students"], ["teachers", "Teachers"], ["logins", "Logins"]]],
   ["groups", "Classes", [["groups", "Groups"], ["modules", "Subjects"]]],
   ["sync", "Excel & data", [["sync", "Excel & OneDrive"], ["activity", "Activity"]]],
-  ["settings", "Settings", []],
+  ["settings", "Settings", [["settings", "Settings"], ["content", "Sign-in page"]]],
 ];
 function adminNav(tab) {
   const sec = SECTIONS.find(([k, , kids]) => k === tab || kids.some(([c]) => c === tab)) || SECTIONS[0];
@@ -65,10 +65,11 @@ const ago = (t) => { if (!t) return "never"; const m = Math.round((Date.now() - 
 export function adminView(args, ctx) {
   C = ctx;
   const tab = args[0] || "";
+  if (tab !== "content") SC = null;
   const nav = adminNav(tab);
   const wait = need(); if (wait) return C.header("Admin panel") + nav + wait;
   const body = { "": overview, sync: syncPage, timetable: timetablePage, groups: groupsPage, students: studentsPage, teachers: teachersPage, modules: modulesPage, logins: loginsPage,
-    settings: settingsPage, activity: activityPage }[tab];
+    settings: settingsPage, content: contentPage, activity: activityPage }[tab];
   return body ? body(args.slice(1)) .replace("<!--NAV-->", nav) : C.notFound();
 }
 
@@ -536,6 +537,58 @@ function settingsPage() {
     <div class="row-btns"><button class="btn primary" type="submit">Save settings</button></div></form></section>`);
 }
 
+// ------------------------------------------------------------------ sign-in page content
+let SC = null;      // draft being edited
+function lum(hex) { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+const contrastWarn = (c) => c.bg ? "" : (1.05 / (lum(c.color) + 0.05) < 4.5 ? "This colour is too light for the white text. Pick a darker one so people can read the page." : "");
+function contentPage() {
+  if (!SC) { getSiteContent().then((c) => { SC = c; C.S.site = c; C.render(); }); return page("Sign-in page", "", "", `<section class="card"><p class="muted">Loading…</p></section>`); }
+  const c = SC, f = (k, label, v, max, hint = "") => `<label>${label}<input name="${k}" value="${esc(v)}" maxlength="${max}" required>${hint ? `<small class="muted">${hint}</small>` : ""}</label>`;
+  return page("Sign-in page", "Change the words, colours and photo people see before they sign in", "", `
+  <div class="site-edit"><section class="card"><form data-admin-form="save-content" class="form" id="content-form">
+    <div class="f2">${f("name", "Portal name (next to the logo)", c.name, 40)}${f("institution", "University name", c.institution, 80)}</div>
+    ${f("headline", "Big headline", c.headline, 140)}
+    ${f("l0", "Line 1 (calendar icon)", c.lines[0], 140)}${f("l1", "Line 2 (tick icon)", c.lines[1], 140)}${f("l2", "Line 3 (lock icon)", c.lines[2], 140)}
+    <div class="f3"><label>Background colour<input type="color" name="color" value="${esc(c.color)}"></label>
+    <label>Icon colour<input type="color" name="accent" value="${esc(c.accent)}"></label></div>
+    <fieldset><legend>Background photo</legend><div class="bg-box">
+      ${c.bg ? `<img src="${esc(c.bg)}" alt="Current background photo">` : `<span class="muted">No photo. The background colour is used.</span>`}
+      <label class="btn">${c.bg ? "Replace photo" : "Upload photo"}<input type="file" accept="image/jpeg,image/png,image/webp" data-admin-bg hidden></label>
+      ${c.bg ? `<button type="button" class="btn" data-admin="bg-remove">Remove photo</button>` : ""}</div>
+      ${c.bg ? `<label>How much colour covers the photo: <output id="tint-out">${c.tint}</output>%<input type="range" name="tint" min="0" max="95" step="5" value="${c.tint}"><small class="muted">Higher makes the text easier to read.</small></label>` : ""}
+    </fieldset>
+    <p class="contrast-warn" id="cwarn" role="status" ${contrastWarn(c) ? "" : "hidden"}>${esc(contrastWarn(c))}</p>
+    <div class="row-btns"><button class="btn primary" type="submit">Save for everyone</button><button class="btn" type="button" data-admin="content-reset">Reset to default</button></div>
+    <p class="muted small">Saved changes show on the sign-in page straight away for everyone. Photos are shrunk automatically.</p></form></section>
+  <section class="preview" aria-label="Preview"><h3>Preview</h3><div id="content-preview">${C.heroHtml(c)}</div></section></div>`);
+}
+function readContent(f) {
+  const v = Object.fromEntries(new FormData(f).entries());
+  return siteContent({ name: v.name, institution: v.institution, headline: v.headline, lines: [v.l0, v.l1, v.l2], color: v.color, accent: v.accent, bg: SC?.bg, tint: v.tint ?? SC?.tint });
+}
+function contentPreview(f) {
+  SC = readContent(f);
+  document.getElementById("content-preview").innerHTML = C.heroHtml(SC);
+  const w = document.getElementById("cwarn"), t = contrastWarn(SC); w.hidden = !t; w.textContent = t;
+  const o = document.getElementById("tint-out"); if (o) o.textContent = SC.tint;
+}
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const rd = new FileReader(), img = new Image();
+    rd.onerror = () => reject(new Error("That file could not be read."));
+    rd.onload = () => { img.src = rd.result; };
+    img.onload = () => {
+      const k = Math.min(1, 1600 / img.width), cv = document.createElement("canvas");
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      let q = 0.82, out = cv.toDataURL("image/jpeg", q);
+      while (out.length > 450000 && q > 0.4) { q -= 0.1; out = cv.toDataURL("image/jpeg", q); }
+      out.length > 600000 ? reject(new Error("This photo is too detailed. Try a smaller one.")) : resolve(out);
+    };
+    img.onerror = () => reject(new Error("That file is not a photo the browser can read.")); rd.readAsDataURL(file);
+  });
+}
+
 // ------------------------------------------------------------------ activity
 function activityPage() {
   return page("Activity", "Imports, OneDrive syncs and admin changes", "", `
@@ -598,6 +651,8 @@ async function onClick(e) {
   const b = e.target.closest("[data-admin]"); if (!b) return;
   const a = b.dataset.admin;
   const sb = getClient();
+  if (a === "bg-remove") { SC = { ...SC, bg: "" }; C.S.site = SC; return C.render(); }
+  if (a === "content-reset") return confirmDialog("Reset the sign-in page?", "<p>The original words, colours and photo come back for everyone.</p>", "do-content-reset", "Reset sign-in page");
   try {
     if (a === "close") return closeDialog();
     if (a === "retry-load") { loadError = null; return C.render(); }
@@ -766,6 +821,10 @@ async function onSubmit(e) {
       const pw = newPassword();
       await rpc("admin_upsert_login", { p_username: v.username, p_password: pw, p_role: "admin", p_student: null, p_teacher: null, p_display: v.name, p_reset: false });
       A = null; C.render(); return showPassword(v.username, pw);
+    } else if (a === "do-content-reset") {
+      await setSiteContent({}); SC = siteContent(null); C.S.site = SC; await logEdit("Reset the sign-in page"); closeDialog(); C.toast("Back to the original sign-in page."); C.render();
+    } else if (a === "save-content") {
+      const c = readContent(f); await setSiteContent(c); SC = c; C.S.site = c; await logEdit("Changed the sign-in page"); C.toast("Saved. The sign-in page is updated for everyone.");
     } else if (a === "save-settings") {
       let mapping; try { mapping = JSON.parse(v.mapping); } catch (x) { throw new Error("The mapping is not valid JSON: " + x.message); }
       const pctv = (x) => Number(x) / 100;
@@ -833,6 +892,7 @@ function onChange(e) {
   if (el.dataset.sel) { SEL[el.dataset.sel][el.checked ? "add" : "delete"](el.value); return C.render(); }
   if (el.dataset.selAll) { const ids = el.dataset.ids ? el.dataset.ids.split("\n") : []; ids.forEach((i) => SEL[el.dataset.selAll][el.checked ? "add" : "delete"](i)); return C.render(); }
   if (el.dataset.adminFile) return handleFile(el);
+  if ("adminBg" in el.dataset) { const file = el.files[0]; if (!file) return; return shrinkImage(file).then((d) => { SC = { ...readContent(document.getElementById("content-form")), bg: d }; C.S.site = SC; C.render(); }).catch((x) => C.toast(x.message, true)); }
   if (el.dataset.admin === "marks-policy" && pendingPlan) {
     const p = pendingPlan; planImport(getClient(), p.ds, { marksPolicy: el.value }).then((np) => { pendingPlan = Object.assign(np, { fileName: p.fileName, kind: p.kind }); C.render(); });
   }
@@ -846,6 +906,7 @@ export function bindAdmin(app) {
   app.addEventListener("change", onChange);
   app.addEventListener("input", (e) => {
     const el = e.target;
+    if (el.closest("#content-form") && !("adminBg" in el.dataset)) return contentPreview(el.closest("form"));
     if (el.dataset.adminPref && el.type === "search") {
       clearTimeout(bindAdmin.t);
       bindAdmin.t = setTimeout(() => { C.S.prefs[el.dataset.adminPref] = el.value; const pos = el.selectionStart; C.render(); const n = document.querySelector(`[data-admin-pref="${el.dataset.adminPref}"]`); n?.focus(); n?.setSelectionRange(pos, pos); }, 250);
