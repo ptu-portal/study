@@ -44,9 +44,7 @@ The repository can be public safely: it contains **no personal data and no passw
 ### 2. Website (GitHub Pages)
 
 1. In the GitHub repository: **Settings → Pages → Source: GitHub Actions**.
-2. **Settings → Secrets and variables → Actions → Variables**, add:
-   - `SUPABASE_URL` = the Project URL
-   - `SUPABASE_ANON_KEY` = the anon / publishable key
+2. The Project URL and publishable key of PTU's Supabase project are already filled in as defaults in `.github/workflows/`. To use a different project, add the repository variables `SUPABASE_URL` and `SUPABASE_ANON_KEY` (**Settings → Secrets and variables → Actions → Variables**).
 3. **Actions → Deploy to GitHub Pages → Run workflow** (it also runs on every push). The site appears at `https://<github-user>.github.io/<repo>/`.
 
 ### 3. Load the data

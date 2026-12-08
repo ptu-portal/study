@@ -28,7 +28,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node sync/onedrive-sync.mjs ${{ inputs.force_timetable && '--force-timetable' || '' }}
         env:
-          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://tbgxiltekowfjnedcilo.supabase.co' }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
           MS_TENANT: ${{ vars.MS_TENANT || 'common' }}

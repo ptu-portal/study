@@ -14,10 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Supabase
-        if: ${{ vars.SUPABASE_URL != '' }}
+        if: ${{ true }}
         run: |
-          curl -fsS -X POST "${{ vars.SUPABASE_URL }}/rest/v1/rpc/ping" \
-            -H "apikey: ${{ vars.SUPABASE_ANON_KEY }}" -H "Content-Type: application/json" \
+          curl -fsS -X POST "${{ vars.SUPABASE_URL || 'https://tbgxiltekowfjnedcilo.supabase.co' }}/rest/v1/rpc/ping" \
+            -H "apikey: ${{ vars.SUPABASE_ANON_KEY || 'sb_publishable_-SVRijDCutItNzQuBqIqCA_-74p0V2c' }}" -H "Content-Type: application/json" \
             -H "Content-Profile: portal" -d '{}'
       - name: Keep scheduled workflows enabled
         env:

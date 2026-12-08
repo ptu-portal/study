@@ -21,8 +21,8 @@ jobs:
       - name: Write site configuration
         # The Supabase URL and anon key are public by design; the database's row-level security protects the data.
         env:
-          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://tbgxiltekowfjnedcilo.supabase.co' }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY || 'sb_publishable_-SVRijDCutItNzQuBqIqCA_-74p0V2c' }}
           EMAIL_DOMAIN: ${{ vars.LOGIN_EMAIL_DOMAIN || 'ptu-portal.local' }}
         run: |
           mkdir -p site/data
