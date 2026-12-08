@@ -19,22 +19,55 @@ export async function addSession(module, date, time, type) { const { data, error
 export async function staffChanges() { const { data, error } = await sb.rpc("staff_lesson_changes"); if (error) throw error; return data || []; }
 export async function teacherRemoveModule(id) { const { error } = await sb.rpc("teacher_remove_module", { p_module: id }); if (error) throw error; }
 
-// Wording and look of the sign-in page. Admin can change it (Admin > Site content); these are the defaults.
+// Wording and look of the sign-in page. The admin can change all of it (Admin > Settings > Sign-in page).
+export const SITE_ICONS = ["calendar", "check", "lock", "clock", "pin", "user", "users", "home", "briefcase", "alert", "list", "search", "bell", "book", "mail", "phone"];
+export const BLOCK_TYPES = { brand: "Logo and names", headline: "Headline", lines: "Lines with icons", text: "Text", image: "Image", link: "Button or link", spacer: "Space" };
 export const SITE_DEFAULTS = {
-  name: "PTU Portal", institution: "Pharmaceutical Technical University",
-  headline: "Where your next class is, and how your attendance is going.",
-  lines: ["Your week: times, rooms and teachers", "Every lesson's mark, with an early warning before it becomes a problem", "Only you, your teachers and the Academic Office can see your attendance"],
-  color: "#145a47", accent: "#c98a12", bg: "", tint: 70,
+  blocks: [
+    { id: "brand", type: "brand", show: true, name: "PTU Portal", institution: "Pharmaceutical Technical University", logo: true, logoImg: "" },
+    { id: "headline", type: "headline", show: true, text: "Where your next class is, and how your attendance is going.", size: "m" },
+    { id: "lines", type: "lines", show: true, items: [
+      { icon: "calendar", text: "Your week: times, rooms and teachers", show: true },
+      { icon: "check", text: "Every lesson's mark, with an early warning before it becomes a problem", show: true },
+      { icon: "lock", text: "Only you, your teachers and the Academic Office can see your attendance", show: true }] },
+  ],
+  color: "#145a47", accent: "#c98a12", bg: "", tint: 70, valign: "middle",
+  formTitle: "Sign in", hint: "Students sign in with their group and number (for example 308-01). Your login details come from the Academic Office.",
 };
-const HEX = /^#[0-9a-f]{6}$/i;
+const HEX = /^#[0-9a-f]{6}$/i, IMG = /^data:image\/(jpeg|png|webp);base64,/;
+const pick = (v, list, d) => (list.includes(v) ? v : d);
+const txt = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const safeUrl = (u) => { u = txt(u, 300); return /^(https:\/\/|http:\/\/|mailto:|tel:|#)/i.test(u) ? u : ""; };
+function cleanBlock(b, i) {
+  if (!b || typeof b !== "object" || !(b.type in BLOCK_TYPES)) return null;
+  const o = { id: /^[a-z0-9]{1,12}$/i.test(b.id) ? b.id : "x" + i, type: b.type, show: b.show !== false, align: pick(b.align, ["left", "center", "right"], "left") };
+  if (b.type === "brand") Object.assign(o, { name: txt(b.name, 40), institution: txt(b.institution, 80), logo: b.logo !== false, logoImg: IMG.test(b.logoImg) ? b.logoImg : "" });
+  if (b.type === "headline") Object.assign(o, { text: txt(b.text, 140), size: pick(b.size, ["s", "m", "l"], "m") });
+  if (b.type === "lines") o.items = (Array.isArray(b.items) ? b.items : []).slice(0, 8).map((x) => ({ icon: pick(x?.icon, SITE_ICONS, "check"), text: txt(x?.text, 140), show: x?.show !== false }));
+  if (b.type === "text") o.text = txt(b.text, 600);
+  if (b.type === "image") Object.assign(o, { src: IMG.test(b.src) ? b.src : "", alt: txt(b.alt, 100), size: pick(b.size, ["s", "m", "l"], "m") });
+  if (b.type === "link") Object.assign(o, { label: txt(b.label, 60), url: safeUrl(b.url), style: pick(b.style, ["solid", "outline"], "solid") });
+  if (b.type === "spacer") o.size = pick(b.size, ["s", "m", "l"], "m");
+  return o;
+}
 export function siteContent(raw) {
-  const r = raw && typeof raw === "object" ? raw : {}, d = SITE_DEFAULTS, t = (v, k) => (typeof v === "string" && v.trim() ? v.trim().slice(0, k) : null);
+  const r = raw && typeof raw === "object" ? raw : {}, d = SITE_DEFAULTS;
+  let blocks;
+  if (Array.isArray(r.blocks)) blocks = r.blocks.slice(0, 20).map(cleanBlock).filter(Boolean);
+  else { // first version of the page stored name / institution / headline / lines directly
+    blocks = JSON.parse(JSON.stringify(d.blocks));
+    if (txt(r.name, 40)) blocks[0].name = txt(r.name, 40);
+    if (txt(r.institution, 80)) blocks[0].institution = txt(r.institution, 80);
+    if (txt(r.headline, 140)) blocks[1].text = txt(r.headline, 140);
+    if (Array.isArray(r.lines)) blocks[2].items.forEach((it, i) => { if (txt(r.lines[i], 140)) it.text = txt(r.lines[i], 140); });
+    blocks = blocks.map(cleanBlock);
+  }
+  const seen = new Set(); blocks.forEach((b, i) => { while (seen.has(b.id)) b.id = "x" + i + Math.floor(Math.random() * 1000); seen.add(b.id); });
   return {
-    name: t(r.name, 40) || d.name, institution: t(r.institution, 80) || d.institution, headline: t(r.headline, 140) || d.headline,
-    lines: d.lines.map((x, i) => t(Array.isArray(r.lines) ? r.lines[i] : null, 140) || x),
-    color: HEX.test(r.color) ? r.color : d.color, accent: HEX.test(r.accent) ? r.accent : d.accent,
-    bg: typeof r.bg === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(r.bg) ? r.bg : "",
-    tint: Number.isFinite(Number(r.tint)) ? Math.min(100, Math.max(0, Number(r.tint))) : d.tint,
+    blocks, color: HEX.test(r.color) ? r.color : d.color, accent: HEX.test(r.accent) ? r.accent : d.accent,
+    bg: IMG.test(r.bg) ? r.bg : "", tint: Number.isFinite(Number(r.tint)) ? Math.min(100, Math.max(0, Number(r.tint))) : d.tint,
+    valign: pick(r.valign, ["top", "middle", "bottom"], d.valign),
+    formTitle: typeof r.formTitle === "string" ? txt(r.formTitle, 40) : d.formTitle, hint: typeof r.hint === "string" ? txt(r.hint, 300) : d.hint,
   };
 }
 export async function getSiteContent() {

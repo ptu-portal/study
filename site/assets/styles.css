@@ -648,3 +648,33 @@ div.link-row { cursor: default; }
 .site-edit .bg-box { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .site-edit .bg-box img { width: 120px; height: 68px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
 .contrast-warn { margin: 0; padding: 8px 12px; border-radius: 8px; background: #fff3d6; color: #5c3d00; }
+
+/* sign-in page blocks (edited in Admin > Settings > Sign-in page) */
+.login-hero .hero-inner { position: relative; z-index: 1; display: grid; gap: 18px; width: 100%; }
+.login-hero.va-top { justify-content: flex-start !important; }
+.login-hero.va-middle { justify-content: center !important; }
+.login-hero.va-bottom { justify-content: flex-end !important; }
+.login-hero { display: flex; flex-direction: column; }
+.hb h2, h2.hb { margin: 0; }
+.hb-h-s { font-size: 1.2rem !important; } .hb-h-m { } .hb-h-l { font-size: 2.6rem !important; max-width: none !important; }
+.hb-text { margin: 0; color: #e0efec; line-height: 1.5; max-width: 60ch; }
+.hb-logo { width: 46px; height: 46px; object-fit: contain; border-radius: 10px; }
+.hb-img { max-width: 100%; height: auto; border-radius: 10px; display: block; }
+.hb-img-s { width: 120px; } .hb-img-m { width: 260px; } .hb-img-l { width: 100%; }
+.hb-link { display: inline-block; padding: 12px 20px; border-radius: 10px; font-weight: 700; text-decoration: none; min-height: 44px; box-sizing: border-box; }
+.hb-link.solid { background: var(--hero-accent, #c98a12); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.hb-link.outline { border: 2px solid #fff; color: #fff; }
+.hb-space-s { height: 12px; } .hb-space-m { height: 36px; } .hb-space-l { height: 80px; }
+.login-hero .hero-list { margin: 0; }
+.login-hero .hb-brand { margin: 0; }
+.blk-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; background: var(--surface); }
+.blk-card.drop { outline: 3px dashed var(--brand); }
+.blk-card.off { opacity: .6; }
+.blk-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.blk-h .grow { flex: 1; }
+.blk-h .grip { cursor: grab; font-size: 1.3rem; line-height: 1; padding: 6px 4px; user-select: none; color: var(--muted); }
+.blk-h .check { margin: 0; }
+.blk-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.line-row { display: grid; grid-template-columns: 120px 1fr auto auto; gap: 8px; align-items: end; }
+@media (max-width: 700px) { .line-row { grid-template-columns: 1fr 1fr; } }
+.blk-list { display: grid; gap: 12px; }

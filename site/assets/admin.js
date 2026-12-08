@@ -2,7 +2,7 @@
 // signed-in administrator (row-level security allows admins everything, nobody else).
 import { parseAttendanceWorkbook, parseTimetableWorkbook, parseTimetableJson, buildDataset, newPassword } from "./importers.js";
 import { planImport, applyPlan } from "./sync.js";
-import { getClient, getSiteContent, setSiteContent, siteContent } from "./live.js";
+import { getClient, getSiteContent, setSiteContent, siteContent, SITE_ICONS, BLOCK_TYPES } from "./live.js";
 
 let A = null;          // cached admin data
 let loading = null;
@@ -538,55 +538,122 @@ function settingsPage() {
 }
 
 // ------------------------------------------------------------------ sign-in page content
-let SC = null;      // draft being edited
+// Every part of the page is a block: it can be shown or hidden, edited, moved (arrows or drag) and deleted, and new ones can be added.
+let SC = null;      // draft being edited (kept as typed; cleaned only for the preview and when saving)
+const NEW_BLOCK = {
+  text: () => ({ type: "text", text: "Write your message here", align: "left" }),
+  image: () => ({ type: "image", src: "", alt: "", size: "m", align: "left" }),
+  link: () => ({ type: "link", label: "Contact the Academic Office", url: "https://", style: "solid", align: "left" }),
+  lines: () => ({ type: "lines", items: [{ icon: "check", text: "New line", show: true }], align: "left" }),
+  spacer: () => ({ type: "spacer", size: "m" }),
+  headline: () => ({ type: "headline", text: "New headline", size: "m", align: "left" }),
+};
+const SIZE = [["s", "Small"], ["m", "Medium"], ["l", "Large"]], ALIGN = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
+const sel = (attrs, list, cur) => `<select ${attrs}>${list.map(([v, l]) => opt(v, l, v === cur)).join("")}</select>`;
 function lum(hex) { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
 const contrastWarn = (c) => c.bg ? "" : (1.05 / (lum(c.color) + 0.05) < 4.5 ? "This colour is too light for the white text. Pick a darker one so people can read the page." : "");
+const fld = (b, k, label, v, max, extra = "") => `<label>${label}<input data-b="${b.id}" data-k="${k}" value="${esc(v)}" maxlength="${max}" ${extra}></label>`;
+function imgPicker(b, k, label) {
+  return `<div class="bg-box">${b[k] ? `<img src="${esc(b[k])}" alt="">` : `<span class="muted">No image yet.</span>`}
+    <label class="btn">${b[k] ? "Replace" : "Upload"} ${label}<input type="file" accept="image/jpeg,image/png,image/webp" data-admin-img data-b="${b.id}" data-k="${k}" hidden></label>
+    ${b[k] ? `<button type="button" class="btn" data-admin="blk-img-clear" data-b="${b.id}" data-k="${k}">Remove</button>` : ""}</div>`;
+}
+function blockBody(b) {
+  const al = `<label>Position${sel(`data-b="${b.id}" data-k="align"`, ALIGN, b.align || "left")}</label>`;
+  if (b.type === "brand") return `<div class="f2">${fld(b, "name", "Portal name", b.name, 40)}${fld(b, "institution", "University name", b.institution, 80)}</div>
+    <label class="check"><input type="checkbox" data-b="${b.id}" data-k="logo" ${b.logo !== false ? "checked" : ""}> Show the logo mark</label>
+    <div><b>Your own logo</b> <small class="muted">(replaces the logo mark)</small>${imgPicker(b, "logoImg", "logo")}</div>${al}`;
+  if (b.type === "headline") return `${fld(b, "text", "Text", b.text, 140)}<div class="f2"><label>Size${sel(`data-b="${b.id}" data-k="size"`, SIZE, b.size || "m")}</label>${al}</div>`;
+  if (b.type === "text") return `<label>Text<textarea data-b="${b.id}" data-k="text" rows="3" maxlength="600">${esc(b.text)}</textarea></label>${al}`;
+  if (b.type === "image") return `${imgPicker(b, "src", "image")}${fld(b, "alt", "Description for screen readers (optional)", b.alt || "", 100)}<div class="f2"><label>Size${sel(`data-b="${b.id}" data-k="size"`, SIZE, b.size || "m")}</label>${al}</div>`;
+  if (b.type === "link") return `<div class="f2">${fld(b, "label", "Button text", b.label, 60)}${fld(b, "url", "Address (https://…, mailto:…, tel:…)", b.url, 300)}</div>
+    <div class="f2"><label>Look${sel(`data-b="${b.id}" data-k="style"`, [["solid", "Filled"], ["outline", "Outline"]], b.style || "solid")}</label>${al}</div>`;
+  if (b.type === "spacer") return `<label>Height${sel(`data-b="${b.id}" data-k="size"`, SIZE, b.size || "m")}</label>`;
+  if (b.type === "lines") return `${b.items.map((it, i) => `<div class="line-row">
+      <label>Icon${sel(`data-b="${b.id}" data-k="icon" data-i="${i}"`, SITE_ICONS.map((x) => [x, x]), it.icon)}</label>
+      <label>Text<input data-b="${b.id}" data-k="text" data-i="${i}" value="${esc(it.text)}" maxlength="140"></label>
+      <label class="check"><input type="checkbox" data-b="${b.id}" data-k="show" data-i="${i}" ${it.show !== false ? "checked" : ""}> Show</label>
+      <button type="button" class="btn sm" data-admin="line-del" data-b="${b.id}" data-i="${i}" aria-label="Delete line ${i + 1}">Delete</button></div>`).join("")}
+    ${b.items.length < 8 ? `<div><button type="button" class="btn sm" data-admin="line-add" data-b="${b.id}">+ Add a line</button></div>` : ""}${al}`;
+  return "";
+}
+function blockCard(b, i, n) {
+  const name = BLOCK_TYPES[b.type] || b.type;
+  return `<div class="blk-card ${b.show === false ? "off" : ""}" data-card="${b.id}">
+    <div class="blk-h"><span class="grip" draggable="true" data-drag="${b.id}" title="Drag to move" aria-hidden="true">⠿</span><strong>${esc(name)}</strong>
+      <label class="check"><input type="checkbox" data-b="${b.id}" data-k="show" ${b.show !== false ? "checked" : ""}> Show</label><span class="grow"></span>
+      <button type="button" class="btn sm" data-admin="blk-move" data-b="${b.id}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(name)} up">↑ Up</button>
+      <button type="button" class="btn sm" data-admin="blk-move" data-b="${b.id}" data-d="1" ${i === n - 1 ? "disabled" : ""} aria-label="Move ${esc(name)} down">↓ Down</button>
+      <button type="button" class="btn sm danger" data-admin="blk-del" data-b="${b.id}" aria-label="Delete ${esc(name)}">Delete</button></div>
+    ${blockBody(b)}</div>`;
+}
 function contentPage() {
   if (!SC) { getSiteContent().then((c) => { SC = c; C.S.site = c; C.render(); }); return page("Sign-in page", "", "", `<section class="card"><p class="muted">Loading…</p></section>`); }
-  const c = SC, f = (k, label, v, max, hint = "") => `<label>${label}<input name="${k}" value="${esc(v)}" maxlength="${max}" required>${hint ? `<small class="muted">${hint}</small>` : ""}</label>`;
-  return page("Sign-in page", "Change the words, colours and photo people see before they sign in", "", `
+  const c = SC;
+  return page("Sign-in page", "Show, hide, edit, move and add anything on the page people see before they sign in", "", `
   <div class="site-edit"><section class="card"><form data-admin-form="save-content" class="form" id="content-form">
-    <div class="f2">${f("name", "Portal name (next to the logo)", c.name, 40)}${f("institution", "University name", c.institution, 80)}</div>
-    ${f("headline", "Big headline", c.headline, 140)}
-    ${f("l0", "Line 1 (calendar icon)", c.lines[0], 140)}${f("l1", "Line 2 (tick icon)", c.lines[1], 140)}${f("l2", "Line 3 (lock icon)", c.lines[2], 140)}
-    <div class="f3"><label>Background colour<input type="color" name="color" value="${esc(c.color)}"></label>
-    <label>Icon colour<input type="color" name="accent" value="${esc(c.accent)}"></label></div>
-    <fieldset><legend>Background photo</legend><div class="bg-box">
+    <h3>What is on the page</h3>
+    <p class="muted small">Each block can be hidden, edited, moved (drag the dots, or use the arrows) or deleted. Blocks sit on top of the background photo.</p>
+    <div class="blk-list">${c.blocks.map((b, i) => blockCard(b, i, c.blocks.length)).join("")}</div>
+    <div class="blk-add"><span class="muted">Add:</span>${["headline", "text", "image", "link", "lines", "spacer"].map((t) => `<button type="button" class="btn sm" data-admin="blk-add" data-type="${t}">+ ${esc(BLOCK_TYPES[t])}</button>`).join("")}</div>
+    <h3>Background</h3>
+    <div class="f3"><label>Background colour<input type="color" data-g="color" value="${esc(c.color)}"></label>
+    <label>Icon and button colour<input type="color" data-g="accent" value="${esc(c.accent)}"></label>
+    <label>Where the blocks sit${sel('data-g="valign"', [["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]], c.valign)}</label></div>
+    <fieldset><legend>Background photo (optional)</legend><div class="bg-box">
       ${c.bg ? `<img src="${esc(c.bg)}" alt="Current background photo">` : `<span class="muted">No photo. The background colour is used.</span>`}
       <label class="btn">${c.bg ? "Replace photo" : "Upload photo"}<input type="file" accept="image/jpeg,image/png,image/webp" data-admin-bg hidden></label>
       ${c.bg ? `<button type="button" class="btn" data-admin="bg-remove">Remove photo</button>` : ""}</div>
-      ${c.bg ? `<label>How much colour covers the photo: <output id="tint-out">${c.tint}</output>%<input type="range" name="tint" min="0" max="95" step="5" value="${c.tint}"><small class="muted">Higher makes the text easier to read.</small></label>` : ""}
+      ${c.bg ? `<label>How much colour covers the photo: <output id="tint-out">${c.tint}</output>%<input type="range" data-g="tint" min="0" max="95" step="5" value="${c.tint}"><small class="muted">Higher makes the text easier to read.</small></label>` : ""}
     </fieldset>
+    <h3>Sign-in box</h3>
+    <div class="f2"><label>Title<input data-g="formTitle" value="${esc(c.formTitle)}" maxlength="40"></label>
+    <label>Help text under the button <small class="muted">(empty hides it)</small><input data-g="hint" value="${esc(c.hint)}" maxlength="300"></label></div>
     <p class="contrast-warn" id="cwarn" role="status" ${contrastWarn(c) ? "" : "hidden"}>${esc(contrastWarn(c))}</p>
     <div class="row-btns"><button class="btn primary" type="submit">Save for everyone</button><button class="btn" type="button" data-admin="content-reset">Reset to default</button></div>
     <p class="muted small">Saved changes show on the sign-in page straight away for everyone. Photos are shrunk automatically.</p></form></section>
-  <section class="preview" aria-label="Preview"><h3>Preview</h3><div id="content-preview">${C.heroHtml(c)}</div></section></div>`);
+  <section class="preview" aria-label="Preview"><h3>Preview</h3><div id="content-preview">${C.heroHtml(siteContent(c))}</div></section></div>`);
 }
-function readContent(f) {
-  const v = Object.fromEntries(new FormData(f).entries());
-  return siteContent({ name: v.name, institution: v.institution, headline: v.headline, lines: [v.l0, v.l1, v.l2], color: v.color, accent: v.accent, bg: SC?.bg, tint: v.tint ?? SC?.tint });
+function refreshPreview() {
+  const c = siteContent(SC);
+  document.getElementById("content-preview").innerHTML = C.heroHtml(c);
+  const w = document.getElementById("cwarn"), t = contrastWarn(c); w.hidden = !t; w.textContent = t;
+  const o = document.getElementById("tint-out"); if (o) o.textContent = c.tint;
 }
-function contentPreview(f) {
-  SC = readContent(f);
-  document.getElementById("content-preview").innerHTML = C.heroHtml(SC);
-  const w = document.getElementById("cwarn"), t = contrastWarn(SC); w.hidden = !t; w.textContent = t;
-  const o = document.getElementById("tint-out"); if (o) o.textContent = SC.tint;
+function editField(el) {  // a form control changed: write it into the draft and refresh the preview
+  const val = el.type === "checkbox" ? el.checked : el.type === "range" ? Number(el.value) : el.value;
+  if (el.dataset.g) SC[el.dataset.g] = val;
+  else { const b = SC.blocks.find((x) => x.id === el.dataset.b); if (!b) return; if (el.dataset.i !== undefined) b.items[Number(el.dataset.i)][el.dataset.k] = val; else b[el.dataset.k] = val; }
+  if (el.type === "checkbox" && el.dataset.k === "show") C.render(); else refreshPreview();
 }
-function shrinkImage(file) {
+function moveBlock(id, to) { const i = SC.blocks.findIndex((x) => x.id === id); if (i < 0) return; const [b] = SC.blocks.splice(i, 1); SC.blocks.splice(Math.max(0, Math.min(SC.blocks.length, to)), 0, b); C.render(); }
+function shrinkImage(file, max = 1600, keepAlpha = false) {
   return new Promise((resolve, reject) => {
     const rd = new FileReader(), img = new Image();
     rd.onerror = () => reject(new Error("That file could not be read."));
     rd.onload = () => { img.src = rd.result; };
     img.onload = () => {
-      const k = Math.min(1, 1600 / img.width), cv = document.createElement("canvas");
+      const k = Math.min(1, max / img.width), cv = document.createElement("canvas");
       cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
       cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      if (keepAlpha && file.type === "image/png") { const png = cv.toDataURL("image/png"); if (png.length < 450000) return resolve(png); }
       let q = 0.82, out = cv.toDataURL("image/jpeg", q);
       while (out.length > 450000 && q > 0.4) { q -= 0.1; out = cv.toDataURL("image/jpeg", q); }
       out.length > 600000 ? reject(new Error("This photo is too detailed. Try a smaller one.")) : resolve(out);
     };
     img.onerror = () => reject(new Error("That file is not a photo the browser can read.")); rd.readAsDataURL(file);
   });
+}
+const newId = () => "b" + Math.random().toString(36).slice(2, 8);
+function contentClick(a, b) {  // returns true when handled
+  if (a === "bg-remove") { SC.bg = ""; C.render(); return true; }
+  if (a === "blk-add") { SC.blocks.push({ id: newId(), show: true, ...NEW_BLOCK[b.dataset.type]() }); C.render(); return true; }
+  if (a === "blk-del") { SC.blocks = SC.blocks.filter((x) => x.id !== b.dataset.b); C.render(); return true; }
+  if (a === "blk-move") { const i = SC.blocks.findIndex((x) => x.id === b.dataset.b); moveBlock(b.dataset.b, i + Number(b.dataset.d)); return true; }
+  if (a === "blk-img-clear") { SC.blocks.find((x) => x.id === b.dataset.b)[b.dataset.k] = ""; C.render(); return true; }
+  if (a === "line-add") { const bl = SC.blocks.find((x) => x.id === b.dataset.b); if (bl.items.length < 8) bl.items.push({ icon: "check", text: "New line", show: true }); C.render(); return true; }
+  if (a === "line-del") { SC.blocks.find((x) => x.id === b.dataset.b).items.splice(Number(b.dataset.i), 1); C.render(); return true; }
+  return false;
 }
 
 // ------------------------------------------------------------------ activity
@@ -651,7 +718,7 @@ async function onClick(e) {
   const b = e.target.closest("[data-admin]"); if (!b) return;
   const a = b.dataset.admin;
   const sb = getClient();
-  if (a === "bg-remove") { SC = { ...SC, bg: "" }; C.S.site = SC; return C.render(); }
+  if (SC && contentClick(a, b)) return;
   if (a === "content-reset") return confirmDialog("Reset the sign-in page?", "<p>The original words, colours and photo come back for everyone.</p>", "do-content-reset", "Reset sign-in page");
   try {
     if (a === "close") return closeDialog();
@@ -824,7 +891,9 @@ async function onSubmit(e) {
     } else if (a === "do-content-reset") {
       await setSiteContent({}); SC = siteContent(null); C.S.site = SC; await logEdit("Reset the sign-in page"); closeDialog(); C.toast("Back to the original sign-in page."); C.render();
     } else if (a === "save-content") {
-      const c = readContent(f); await setSiteContent(c); SC = c; C.S.site = c; await logEdit("Changed the sign-in page"); C.toast("Saved. The sign-in page is updated for everyone.");
+      const c = siteContent(SC); const imgs = c.blocks.reduce((n, x) => n + (x.src?.length || 0) + (x.logoImg?.length || 0), 0) + c.bg.length;
+      if (imgs > 1800000) throw new Error("The images together are too big. Remove one or use smaller images.");
+      await setSiteContent(c); SC = c; C.S.site = c; await logEdit("Changed the sign-in page"); C.toast("Saved. The sign-in page is updated for everyone.");
     } else if (a === "save-settings") {
       let mapping; try { mapping = JSON.parse(v.mapping); } catch (x) { throw new Error("The mapping is not valid JSON: " + x.message); }
       const pctv = (x) => Number(x) / 100;
@@ -892,7 +961,9 @@ function onChange(e) {
   if (el.dataset.sel) { SEL[el.dataset.sel][el.checked ? "add" : "delete"](el.value); return C.render(); }
   if (el.dataset.selAll) { const ids = el.dataset.ids ? el.dataset.ids.split("\n") : []; ids.forEach((i) => SEL[el.dataset.selAll][el.checked ? "add" : "delete"](i)); return C.render(); }
   if (el.dataset.adminFile) return handleFile(el);
-  if ("adminBg" in el.dataset) { const file = el.files[0]; if (!file) return; return shrinkImage(file).then((d) => { SC = { ...readContent(document.getElementById("content-form")), bg: d }; C.S.site = SC; C.render(); }).catch((x) => C.toast(x.message, true)); }
+  if ("adminBg" in el.dataset) { const file = el.files[0]; if (!file) return; return shrinkImage(file).then((d) => { SC.bg = d; C.render(); }).catch((x) => C.toast(x.message, true)); }
+  if ("adminImg" in el.dataset) { const file = el.files[0]; if (!file) return; return shrinkImage(file, el.dataset.k === "logoImg" ? 300 : 900, true).then((d) => { SC.blocks.find((x) => x.id === el.dataset.b)[el.dataset.k] = d; C.render(); }).catch((x) => C.toast(x.message, true)); }
+  if (SC && el.closest("#content-form") && (el.dataset.b || el.dataset.g) && (el.tagName === "SELECT" || el.type === "checkbox")) return editField(el);
   if (el.dataset.admin === "marks-policy" && pendingPlan) {
     const p = pendingPlan; planImport(getClient(), p.ds, { marksPolicy: el.value }).then((np) => { pendingPlan = Object.assign(np, { fileName: p.fileName, kind: p.kind }); C.render(); });
   }
@@ -904,9 +975,14 @@ export function bindAdmin(app) {
   app.addEventListener("click", onClick);
   app.addEventListener("submit", onSubmit);
   app.addEventListener("change", onChange);
+  let dragId = null;
+  app.addEventListener("dragstart", (e) => { const g = e.target.closest("[data-drag]"); if (!g) return; dragId = g.dataset.drag; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragId); });
+  app.addEventListener("dragover", (e) => { const c = dragId && e.target.closest("[data-card]"); if (!c) return; e.preventDefault(); document.querySelectorAll(".blk-card.drop").forEach((x) => x.classList.remove("drop")); c.classList.add("drop"); });
+  app.addEventListener("drop", (e) => { const c = dragId && e.target.closest("[data-card]"); if (!c) return; e.preventDefault(); const to = SC.blocks.findIndex((x) => x.id === c.dataset.card); const id = dragId; dragId = null; moveBlock(id, to); });
+  app.addEventListener("dragend", () => { dragId = null; document.querySelectorAll(".blk-card.drop").forEach((x) => x.classList.remove("drop")); });
   app.addEventListener("input", (e) => {
     const el = e.target;
-    if (el.closest("#content-form") && !("adminBg" in el.dataset)) return contentPreview(el.closest("form"));
+    if (SC && el.closest("#content-form") && (el.dataset.b || el.dataset.g) && el.tagName !== "SELECT" && el.type !== "checkbox" && el.type !== "file") return editField(el);
     if (el.dataset.adminPref && el.type === "search") {
       clearTimeout(bindAdmin.t);
       bindAdmin.t = setTimeout(() => { C.S.prefs[el.dataset.adminPref] = el.value; const pos = el.selectionStart; C.render(); const n = document.querySelector(`[data-admin-pref="${el.dataset.adminPref}"]`); n?.focus(); n?.setSelectionRange(pos, pos); }, 250);

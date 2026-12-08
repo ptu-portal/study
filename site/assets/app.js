@@ -192,6 +192,8 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', lock: '<rect x="4" y="10.5" width="16" height="10.5" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17.5v.01"/>', grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15z"/><path d="M10 21h4"/>', book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/>', phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
 };
 const icon = (n, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
@@ -230,33 +232,40 @@ function heroStyle(c) {
   const bg = c.bg ? `;background-image:linear-gradient(color-mix(in srgb,${c.color} ${c.tint}%,transparent),color-mix(in srgb,${c.color} ${c.tint}%,transparent)),url(${c.bg});background-size:cover;background-position:center` : "";
   return `--hero:${c.color};--hero-accent:${c.accent}${bg}`;
 }
+const LINK_OK = /^(https:\/\/|http:\/\/|mailto:|tel:|#)/i;
+function blockHtml(b) {
+  if (!b.show) return "";
+  const al = `style="text-align:${b.align}${b.align === "center" ? ";justify-self:center" : b.align === "right" ? ";justify-self:end" : ""}"`;
+  switch (b.type) {
+    case "brand": return `<div class="hb hb-brand brand big" ${al}>${b.logoImg ? `<img class="hb-logo" src="${esc(b.logoImg)}" alt="">` : b.logo ? logo() : ""}<div><strong>${esc(b.name)}</strong><small>${esc(b.institution)}</small></div></div>`;
+    case "headline": return b.text ? `<h2 class="hb hb-h-${b.size}" ${al}>${esc(b.text)}</h2>` : "";
+    case "lines": return `<ul class="hero-list hb" ${al}>${b.items.filter((x) => x.show && x.text).map((x) => `<li>${icon(x.icon)}<span>${esc(x.text)}</span></li>`).join("")}</ul>`;
+    case "text": return b.text ? `<p class="hb hb-text" ${al}>${esc(b.text)}</p>` : "";
+    case "image": return b.src ? `<div class="hb" ${al}><img class="hb-img hb-img-${b.size}" src="${esc(b.src)}" alt="${esc(b.alt)}"></div>` : "";
+    case "link": return b.label && b.url ? `<div class="hb" ${al}><a class="hb-link ${b.style}" href="${esc(b.url)}" ${/^https?:/i.test(b.url) ? 'target="_blank" rel="noopener noreferrer"' : ""}>${esc(b.label)}</a></div>` : "";
+    case "spacer": return `<div class="hb hb-space-${b.size}" aria-hidden="true"></div>`;
+  }
+  return "";
+}
 function heroHtml(c) {
-  return `<section class="login-hero" style="${heroStyle(c)}">
-      <div class="brand big">${logo()}<div><strong>${esc(c.name)}</strong><small>${esc(c.institution)}</small></div></div>
-      <h2>${esc(c.headline)}</h2>
-      <ul class="hero-list">
-        <li>${icon("calendar")}<span>${esc(c.lines[0])}</span></li>
-        <li>${icon("check")}<span>${esc(c.lines[1])}</span></li>
-        <li>${icon("lock")}<span>${esc(c.lines[2])}</span></li>
-      </ul>
-    </section>`;
+  return `<section class="login-hero va-${c.valign}" style="${heroStyle(c)}"><div class="hero-inner">${c.blocks.map(blockHtml).join("")}</div></section>`;
 }
 function renderLogin(err = "") {
   const sc = S.site || siteContent(null);
-  document.title = `Sign in · ${sc.name}`;
+  document.title = `${sc.formTitle || "Sign in"} · ${sc.blocks.find((b) => b.type === "brand")?.name || "Portal"}`;
   app.innerHTML = `
   <div class="login-wrap">
     ${heroHtml(sc)}
     <section class="login-card">
       <form id="login-form" autocomplete="on" novalidate>
-        <h1>Sign in</h1>
+        <h1>${esc(sc.formTitle || "Sign in")}</h1>
         <p class="muted">${esc(S.meta?.semester || "")}</p>
         <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="e.g. 308-01 or n.eshbekova"></label>
         <label>Password<span class="pw"><input name="password" type="password" autocomplete="current-password" required placeholder="xxxx-xxxx-xxxx"><button type="button" class="link" data-action="toggle-pw">Show</button></span></label>
         <label class="check"><input type="checkbox" name="remember"> Keep me signed in on this device</label>
         <div class="err" role="alert">${esc(err)}</div>
         <button class="btn primary block" type="submit">Sign in</button>
-        <p class="hint">Students sign in with their group and number (for example <code>308-01</code>). Your login details come from the Academic Office.</p>
+        ${sc.hint ? `<p class="hint">${esc(sc.hint)}</p>` : ""}
       </form>
     </section>
   </div>`;
