@@ -6,12 +6,26 @@ import { getClient } from "./live.js";
 
 let A = null;          // cached admin data
 let loading = null;
+let loadError = null;
 let pendingPlan = null; // import preview waiting for "Apply"
 let lastResult = null;
 let C = null;           // context from app.js (helpers, render, toast, reload)
 
-const TABS = [["", "Overview"], ["sync", "Excel & OneDrive"], ["timetable", "Timetable"], ["groups", "Groups"], ["students", "Students"], ["teachers", "Teachers"],
-  ["modules", "Modules"], ["logins", "Logins"], ["settings", "Settings"], ["activity", "Activity"]];
+// Admin areas, grouped the way the work is done: people, classes, data
+const SECTIONS = [
+  ["", "Overview", []],
+  ["timetable", "Timetable", []],
+  ["students", "People", [["students", "Students"], ["teachers", "Teachers"], ["logins", "Logins"]]],
+  ["groups", "Classes", [["groups", "Groups"], ["modules", "Subjects"]]],
+  ["sync", "Excel & data", [["sync", "Excel & OneDrive"], ["activity", "Activity"]]],
+  ["settings", "Settings", []],
+];
+function adminNav(tab) {
+  const sec = SECTIONS.find(([k, , kids]) => k === tab || kids.some(([c]) => c === tab)) || SECTIONS[0];
+  const link = (k, l, on) => `<a href="#/admin${k ? "/" + k : ""}" class="${on ? "active" : ""}" ${on ? 'aria-current="page"' : ""}>${l}</a>`;
+  return `<nav class="admin-tabs" aria-label="Admin areas">${SECTIONS.map(([k, l]) => link(k, l, sec[0] === k)).join("")}</nav>` +
+    (sec[2].length ? `<nav class="admin-sub" aria-label="${esc(sec[1])}">${sec[2].map(([k, l]) => link(k, l, k === tab)).join("")}</nav>` : "");
+}
 
 async function all(table, select = "*", build = (q) => q) {
   const sb = getClient(); const out = [];
@@ -38,8 +52,9 @@ async function loadAdmin() {
 
 function need() {
   if (A) return null;
-  if (!loading) loading = loadAdmin().then(() => { loading = null; C.render(); }).catch((e) => { loading = null; C.toast(`Couldn't load admin data: ${e.message}`, true); });
-  return `<div class="boot inline"><div class="spinner"></div><span>Loading admin data…</span></div>`;
+  if (loadError) return `<section class="card state-error" role="alert"><h3>The admin data didn't load</h3><p>${esc(loadError)}</p><p class="muted">Check your internet connection, then try again. Nothing you entered was lost.</p><button class="btn primary" data-admin="retry-load">Try again</button></section>`;
+  if (!loading) loading = loadAdmin().then(() => { loading = null; loadError = null; C.render(); }).catch((e) => { loading = null; loadError = e.message; C.render(); });
+  return `<div class="boot inline" role="status"><div class="spinner"></div><span>Loading admin data…</span></div>`;
 }
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -50,7 +65,7 @@ const ago = (t) => { if (!t) return "never"; const m = Math.round((Date.now() - 
 export function adminView(args, ctx) {
   C = ctx;
   const tab = args[0] || "";
-  const nav = `<nav class="admin-tabs">${TABS.map(([k, l]) => `<a href="#/admin${k ? "/" + k : ""}" class="${k === tab ? "active" : ""}">${l}</a>`).join("")}</nav>`;
+  const nav = adminNav(tab);
   const wait = need(); if (wait) return C.header("Admin panel") + nav + wait;
   const body = { "": overview, sync: syncPage, timetable: timetablePage, groups: groupsPage, students: studentsPage, teachers: teachersPage, modules: modulesPage, logins: loginsPage,
     settings: settingsPage, activity: activityPage }[tab];
@@ -70,7 +85,7 @@ function overview() {
   <div class="kpis">
     <a class="kpi" href="#/admin/students"><small>Students</small><strong>${A.students.length}</strong><span><em class="flag-ok">${active} active</em></span></a>
     <a class="kpi" href="#/admin/teachers"><small>Teachers</small><strong>${A.teachers.length}</strong></a>
-    <a class="kpi" href="#/admin/modules"><small>Attendance modules</small><strong>${A.modules.length}</strong></a>
+    <a class="kpi" href="#/admin/modules"><small>Subject registers</small><strong>${A.modules.length}</strong></a>
     <a class="kpi" href="#/admin/logins"><small>Logins</small><strong>${A.profiles.length}</strong></a>
   </div>
   ${pend.length ? `<section class="card notice-card"><div class="card-h"><h3>${pend.length} new logins were created by the OneDrive sync</h3></div>
@@ -271,9 +286,9 @@ function timetablePage() {
       }).join("")}</tbody></table></div>`).join("");
   return page("Timetable", g ? `${g.programme} · ${g.name}` : "", `<button class="btn primary" data-admin="edit-lesson" data-id="">+ Add lesson</button>`, `
   <section class="card"><div class="toolbar">
-    <select data-admin-pref="admTG">${groups.map((x) => opt(x.id, `${x.code ? x.code + " · " : ""}${x.short} ${x.name}`, x.id === P.admTG)).join("")}</select>
+    <select data-admin-pref="admTG" aria-label="Group">${groups.map((x) => opt(x.id, `${x.code ? x.code + " · " : ""}${x.short} ${x.name}`, x.id === P.admTG)).join("")}</select>
     <div class="row-btns"><button class="btn sm" data-admin="tt-week" data-delta="-7" aria-label="Previous week">‹</button>
-      <input type="date" value="${esc(P.admTW)}" data-admin-pref="admTW">
+      <input type="date" value="${esc(P.admTW)}" data-admin-pref="admTW" aria-label="Week starting">
       <button class="btn sm" data-admin="tt-week" data-delta="7" aria-label="Next week">›</button></div></div>
     <p class="muted small">Week of ${esc(P.admTW)}. Changes show on everyone's timetable straight away. A lesson you edit or delete here keeps your version even if a new timetable file is uploaded later.</p>
     ${body}</section>
@@ -405,8 +420,8 @@ function studentsPage() {
   const groups = [...new Set(A.students.map((s) => s.group_code))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   return page("Students", `${A.students.length} students`, `<button class="btn primary" data-admin="edit-student" data-id="">+ Add student</button>`, `
   <section class="card"><div class="toolbar">
-    <input class="search" type="search" placeholder="Search name…" value="${esc(C.S.prefs.admQ || "")}" data-admin-pref="admQ">
-    <select data-admin-pref="admG">${opt("", "All groups", !g)}${groups.map((x) => opt(x, "Group " + x, x === g)).join("")}</select></div>
+    <input class="search" type="search" placeholder="Search name…" aria-label="Search students by name" value="${esc(C.S.prefs.admQ || "")}" data-admin-pref="admQ">
+    <select data-admin-pref="admG" aria-label="Group">${opt("", "All groups", !g)}${groups.map((x) => opt(x, "Group " + x, x === g)).join("")}</select></div>
     ${bulkBar("students", [["bulk-move", "Move to group…"], ["bulk-status", "Change status…"], ["bulk-logins", "New passwords"], ["bulk-delete", "Delete…", "danger"]])}
     <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("students", list.map((x) => x.id))}</th><th>Group</th><th class="num">No.</th><th>Name</th><th>Status</th><th>Login</th><th></th></tr></thead><tbody>
     ${list.map((s) => `<tr class="${SEL.students.has(s.id) ? "selected" : ""}"><td class="chk">${selBox("students", s.id)}</td><td>${esc(s.group_code)}</td><td class="num">${s.no}</td><td><b>${esc(s.last_name)} ${esc(s.first_name)}</b><small class="muted block">${esc(s.middle_name || "")}</small></td>
@@ -438,7 +453,7 @@ function teachersPage() {
   const login = new Map(A.profiles.filter((p) => p.teacher_id).map((p) => [p.teacher_id, p.username]));
   return page("Teachers", `${A.teachers.length} teachers`, `<button class="btn primary" data-admin="edit-teacher" data-id="">+ Add teacher</button>`, `
   <section class="card">${bulkBar("teachers", [["bulk-t-logins", "New passwords"], ["bulk-t-delete", "Delete…", "danger"]])}
-  <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("teachers", A.teachers.map((t) => t.id))}</th><th>Name</th><th>Groups</th><th>Attendance modules</th><th>Login</th><th></th></tr></thead><tbody>
+  <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("teachers", A.teachers.map((t) => t.id))}</th><th>Name</th><th>Groups</th><th>Subjects they record</th><th>Login</th><th></th></tr></thead><tbody>
   ${[...A.teachers].sort((a, b) => a.name.localeCompare(b.name)).map((t) => {
     const mods = A.moduleTeachers.filter((x) => x.teacher_id === t.id).map((x) => x.module_id);
     const grps = A.groupTeachers.filter((x) => x.teacher_id === t.id).map((x) => A.groups.find((g) => g.id === x.group_id)).filter(Boolean);
@@ -465,7 +480,7 @@ function teacherForm(id) {
 
 // ------------------------------------------------------------------ modules
 function modulesPage() {
-  return page("Modules", `${A.modules.length} attendance modules`, `<button class="btn primary" data-admin="edit-module" data-id="">+ Add module</button>`, `
+  return page("Subjects", `${A.modules.length} subject registers`, `<button class="btn primary" data-admin="edit-module" data-id="">+ Add subject register</button>`, `
   <section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Sheet</th><th>Module</th><th>Group</th><th class="num">Planned hours</th><th>Teachers</th><th></th></tr></thead><tbody>
   ${[...A.modules].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })).map((m) => `<tr><td><code>${esc(m.id)}</code></td><td><b>${esc(m.name)}</b><small class="muted block">${esc(m.code || "")}</small></td>
     <td>${esc(m.group_code)}</td><td class="num">${m.planned ?? "—"}</td>
@@ -477,7 +492,7 @@ function modulesPage() {
 function moduleForm(id) {
   const m = A.modules.find((x) => x.id === id) || { timetable_modules: [] };
   const groups = A.groups.filter((g) => g.code);
-  return form(id ? `Edit ${id}` : "Add module", "save-module", `
+  return form(id ? `Edit ${id}` : "Add subject register", "save-module", `
     <input type="hidden" name="orig" value="${esc(id || "")}">
     ${id ? "" : `<label>Sheet name (unique)<input name="id" required placeholder="e.g. 308_Physics"></label>
       <label>Group<select name="group_code">${groups.map((g) => opt(g.code, `${g.code} · ${g.short}`, false)).join("")}</select></label>`}
@@ -493,7 +508,7 @@ function loginsPage() {
   const q = (C.S.prefs.admLQ || "").toLowerCase();
   const list = A.profiles.filter((p) => !q || `${p.username} ${p.display_name}`.toLowerCase().includes(q)).sort((a, b) => a.role.localeCompare(b.role) || a.username.localeCompare(b.username, undefined, { numeric: true }));
   return page("Logins", `${A.profiles.length} logins`, `<button class="btn primary" data-admin="new-admin">+ Add administrator</button>`, `
-  <section class="card"><div class="toolbar"><input class="search" type="search" placeholder="Search…" value="${esc(C.S.prefs.admLQ || "")}" data-admin-pref="admLQ">
+  <section class="card"><div class="toolbar"><input class="search" type="search" placeholder="Search…" aria-label="Search logins" value="${esc(C.S.prefs.admLQ || "")}" data-admin-pref="admLQ">
     <div class="row-btns"><button class="btn sm" data-admin="create-missing">Create logins for everyone missing one</button></div></div>
     <p class="muted small">Passwords are stored encrypted and can't be shown. "New password" sets a fresh one and shows it once.</p>
     ${bulkBar("logins", [["bulk-l-reset", "New passwords"], ["bulk-l-delete", "Remove logins…", "danger"]])}
@@ -585,6 +600,7 @@ async function onClick(e) {
   const sb = getClient();
   try {
     if (a === "close") return closeDialog();
+    if (a === "retry-load") { loadError = null; return C.render(); }
     if (a === "edit-group") return openDialog(groupForm(b.dataset.id));
     if (a === "delete-group") {
       const n = A.students.filter((x) => x.group_id === b.dataset.id).length;

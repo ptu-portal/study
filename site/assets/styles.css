@@ -445,7 +445,7 @@ td.row-btns { white-space: nowrap; }
   /* pharmacy green, ward grey, vial amber, prescription red */
   --brand: #145a47; --brand-2: #0f4a3a; --brand-soft: #e3efe9; --accent: #c98a12;
   --bg: #eef1ef; --surface: #ffffff; --surface-2: #f6f8f7; --line: #d9e0dc; --line-2: #e8ece9;
-  --text: #17211e; --muted: #4f5d58; --faint: #6f7d78;
+  --text: #17211e; --muted: #4f5d58; --faint: #5f6c68;
   --ok: #1b6e45; --warn: #8a5a00; --risk: #a8400b; --bad: #b3261e;
   --radius: 12px; --radius-sm: 8px; --shadow: none;
   --font: "Atkinson Next", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
@@ -589,7 +589,7 @@ a.card:hover { transform: none; border-color: var(--brand); }
 .blk:hover, .blk:focus-visible { box-shadow: 0 0 0 2px var(--edge); }
 .blk b { font-size: .85rem; white-space: normal; line-height: 1.2; }
 .blk .rm { font-weight: 700; opacity: 1; }
-.blk .who { opacity: .85; }
+.blk .who { opacity: 1; }
 .blk.moved { outline: 2px dashed #c98a12; outline-offset: -2px; }
 .blk em.mv { color: #8a5a00; }
 
@@ -628,3 +628,14 @@ a.card:hover { transform: none; border-color: var(--brand); }
 .ticket .moved-note { margin-top: 6px; }
 .grid-2 > *, .kpis > *, .card, .lesson, .l-body { min-width: 0; }
 .main { overflow-x: clip; }
+.admin-sub { display: flex; gap: 4px; margin: -6px 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.admin-sub a { padding: 10px 14px; color: var(--muted); font-weight: 600; text-decoration: none !important; border-bottom: 3px solid transparent; white-space: nowrap; min-height: 44px; display: inline-flex; align-items: center; }
+.admin-sub a.active { color: var(--brand); border-bottom-color: var(--brand); }
+.admin-tabs a { min-height: 40px; display: inline-flex; align-items: center; }
+.state-error { border-left: 6px solid var(--bad); }
+.state-error h3 { margin-bottom: 6px; }
+.fit-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--brand-soft); font-size: .92rem; }
+.pw .link { min-height: 32px; min-width: 44px; padding: 4px 8px; }
+.change-list li.mine .link-row { border-left: 4px solid var(--brand); padding-left: 10px; }
+.change-list .tag { justify-self: start; background: var(--brand-soft); color: var(--brand); }
+div.link-row { cursor: default; }

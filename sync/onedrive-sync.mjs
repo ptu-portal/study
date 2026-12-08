@@ -72,7 +72,7 @@ async function main() {
   // ---------------------------------------------------------------- PUSH website changes into Excel
   const modules = await all("modules", "id,layout");
   const layout = Object.fromEntries(modules.map((m) => [m.id, m.layout]));
-  const sessions = await all("sessions", "id,module_id,seq,status");
+  const sessions = (await all("sessions", "id,module_id,seq,status,web_only")).filter((s) => !s.web_only); // lessons added on the website have no Excel column
   const sessById = new Map(sessions.map((s) => [s.id, s]));
   const excelMark = new Map(); // "module|seq|student" -> code
   for (const [id, m] of Object.entries(at.modules)) for (const k of m.marks || []) excelMark.set(`${id}|${k.seq}|${k.student_id}`, k.code);

@@ -67,6 +67,12 @@ with psycopg.connect(dsn) as conn:
         except psycopg.Error:
             check(f"{who} cannot move a lesson", True)
     check("teacher gets free slots for their own lesson", len(q("select * from portal.lesson_move_options(%s, %s)", (own_lesson, own_date), uid=tea)) > 0)
+    conn.commit()
+    with conn.cursor() as c:  # rolled back below so the test leaves no move behind
+        c.execute("update portal.lessons set moved_from = jsonb_build_object('date', date, 'start_min', start_min, 'end_min', end_min, 'room', room), date = current_date + 1 where id = %s", (other_lesson,))
+    check("every teacher sees changes to other groups' lessons", any(r[0] == other_lesson for r in q("select id from portal.staff_lesson_changes()", uid=tea)))
+    check("students don't get the staff change list", len(q("select id from portal.staff_lesson_changes()", uid=stu)) == 0)
+    conn.rollback()
 
 print(f"\n{'ALL PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

@@ -3,7 +3,7 @@
 // bundle (site/data/u/<hash>.json) that only that account's password can decrypt.
 
 import { adminView, bindAdmin, invalidateAdmin } from "./admin.js";
-import { teacherAllModules, teacherAddModule, teacherRemoveModule, moveOptions, moveLesson, undoMove } from "./live.js";
+import { teacherAllModules, teacherAddModule, teacherRemoveModule, moveOptions, moveLesson, undoMove, addSession, staffChanges } from "./live.js";
 import { initLive, liveLogin, liveHasSession, liveLogout, loadLive, loadModuleMarks, saveSession, changePassword, CHAR_TO_CODE } from "./live.js";
 
 const STORE_KEY = "ptu.session.v1";
@@ -167,15 +167,16 @@ function route() {
 
 function navItems() {
   const r = S.b.role;
-  if (r === "student") return [
-    ["home", "Home", "home"], ["timetable", "Timetable", "calendar"], ["attendance", "Attendance", "check"], ["profile", "Profile", "user"]];
-  const items = [["home", "Home", "home"], ["timetable", r === "admin" ? "Timetables" : "My timetable", "calendar"],
-    ["groups", "Groups", "users"], ["attendance", "Attendance", "check"]];
+  if (r === "student") return [["home", "Today", "home"], ["timetable", "Week", "calendar"], ["attendance", "Attendance", "check"], ["profile", "Me", "user"]];
+  const items = [["home", "Today", "home"], ["timetable", r === "admin" ? "Timetables" : "My week", "calendar"],
+    ["attendance", "Registers", "check"], ["groups", r === "admin" ? "Groups" : "My students", "users"]];
   if (r === "admin") items.push(["teachers", "Teachers", "briefcase"]);
   if (r === "admin" && S.live) items.push(["admin", "Admin", "settings"]);
-  items.push(["profile", "Profile", "user"]);
+  items.push(["profile", "Me", "user"]);
   return items;
 }
+// the phone tab bar holds at most five places; the rest stay one tap away from Admin
+const MOBILE_HIDE = new Set(["teachers", "groups"]);
 
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
@@ -202,7 +203,7 @@ function shell(content, active) {
   <div class="layout">
     <aside class="sidebar">
       <div class="brand">${logo()}<div><strong>PTU Portal</strong><small>${esc(S.meta.semester || "")}</small></div></div>
-      <nav class="side-nav">${items.map(([k, label, ic]) => `<a href="#/${k}" class="${active === k ? "active" : ""}">${icon(ic)}<span>${label}</span></a>`).join("")}</nav>
+      <nav class="side-nav" aria-label="Main">${items.map(([k, label, ic]) => `<a href="#/${k}" class="${active === k ? "active" : ""}">${icon(ic)}<span>${label}</span></a>`).join("")}</nav>
       <div class="side-user"><div class="avatar">${esc(initials(u.name))}</div><div><strong>${esc(u.name)}</strong><small>${esc(roleLabel)}</small></div>
         <button class="icon-btn" data-action="logout" title="Sign out" aria-label="Sign out">${icon("logout")}</button></div>
     </aside>
@@ -210,7 +211,7 @@ function shell(content, active) {
       <footer class="foot">${S.b.live ? `<span class="live-dot"></span>Up to date as of ${esc(S.b.generated)}` : `Data updated ${esc(S.b.generated)}`}. ${esc(S.meta.institution || "")}</footer>
       <div id="toast" class="toast" role="status" hidden></div>
     </main>
-    <nav class="tabbar">${items.filter(([k]) => k !== "teachers").map(([k, label, ic]) => `<a href="#/${k}" class="${active === k ? "active" : ""}">${icon(ic)}<span>${label}</span></a>`).join("")}</nav>
+    <nav class="tabbar" aria-label="Main">${items.filter(([k]) => !(S.b.role === "admin" && MOBILE_HIDE.has(k))).map(([k, label, ic]) => `<a href="#/${k}" class="${active === k ? "active" : ""}">${icon(ic)}<span>${label}</span></a>`).join("")}</nav>
   </div>`;
 }
 
@@ -303,7 +304,9 @@ function takeLinkFor(s) {
   if (!mod) return "";
   let i = mod.sessions.findIndex((x) => x.date === s.d && (x.time || "").replace(/\s/g, "").startsWith(fmtMin(s.s)));
   if (i < 0) i = mod.sessions.findIndex((x) => x.date === s.d);
-  return `<a class="btn sm take-btn" href="#/attendance/${encodeURIComponent(mod.sheet)}/take/${i >= 0 ? i : ""}">${icon("check")} Take attendance</a>`;
+  // no column for this lesson in the register yet: add it first, so marks never land on another day's lesson
+  if (i < 0) return `<button class="btn sm take-btn" data-action="take-new" data-sheet="${esc(mod.sheet)}" data-k="${s.k}">${icon("check")} Take attendance</button>`;
+  return `<a class="btn sm take-btn" href="#/attendance/${encodeURIComponent(mod.sheet)}/take/${i}">${icon("check")} Take attendance</a>`;
 }
 
 function lessonCard(s, { showGroup = false, compact = false, now = false } = {}) {
@@ -400,8 +403,8 @@ function ring(value, label, cls = "") {
 function absenceBar(st) {
   const set = S.b.settings;
   const abs = Math.min(1, st.flagPct || 0), ua = Math.min(1, st.uaPct || 0);
-  const scale = (x) => Math.min(100, (x / 0.6) * 100); // bar shows 0–60% of module hours
-  return `<div class="absbar" aria-label="Absence ${pct(abs)} of module hours">
+  const scale = (x) => Math.min(100, (x / 0.6) * 100); // bar shows 0–60% of planned hours
+  return `<div class="absbar" aria-label="Absence ${pct(abs)} of planned hours">
     <div class="track"><span class="fill abs" style="width:${scale(abs)}%"></span><span class="fill ua" style="width:${scale(ua)}%"></span>
       <i style="left:${scale(set.warnUA)}%" title="Warning: unauthorised absence above ${pct(set.warnUA)}"></i>
       <i style="left:${scale(set.atRisk)}%" title="At risk: absence above ${pct(set.atRisk)}"></i>
@@ -420,7 +423,7 @@ function statTiles(st) {
 }
 
 function marksStrip(mod, marks) {
-  return `<div class="strip" role="img" aria-label="Session-by-session attendance">${mod.sessions.map((s, i) => {
+  return `<div class="strip" role="img" aria-label="Lesson-by-lesson attendance">${mod.sessions.map((s, i) => {
     const m = s.status ? "x" : marks[i];
     const tip = `${s.tw || "Week " + s.wk} · ${s.day || ""} ${fmtDate(s.date)} · ${s.time || ""} · ${s.status || MARK[m] || ""}`;
     return `<i class="mk mk-${m === "." ? "n" : m}" title="${esc(tip)}"></i>`;
@@ -447,9 +450,9 @@ function sessionTable(mod, marks) {
 function policyNote() {
   const s = S.b.settings;
   return `<details class="policy"><summary>How attendance is calculated</summary>
-    <p>Percentages use <b>all planned hours of the module</b> (cancelled sessions removed). A blank (not recorded) session is never counted as an absence.</p>
+    <p>Percentages use <b>all planned hours of the subject</b> (cancelled lessons removed). A blank (not recorded) lesson is never counted as an absence.</p>
     <ul>
-      <li>${flagChip("WARNING")} unauthorised absence above ${pct(s.warnUA)} of module hours</li>
+      <li>${flagChip("WARNING")} unauthorised absence above ${pct(s.warnUA)} of planned hours</li>
       <li>${flagChip("AT RISK")} total absence above ${pct(s.atRisk)}${s.includeAA ? " (authorised + unauthorised)" : " (unauthorised only)"}</li>
       <li>${flagChip("MEETING")} absence at or above ${pct(s.meeting)}: a recorded meeting is required</li>
     </ul><p class="muted">Flags are indicators for staff, not academic decisions.</p></details>`;
@@ -501,14 +504,15 @@ function moveHtml() {
   for (const o of opts || []) { if (!byStart.has(o.start_min)) byStart.set(o.start_min, []); byStart.get(o.start_min).push(o); }
   const rooms = start != null ? byStart.get(start) || [] : [];
   return `<form class="form move-form" data-ld-form="move"><div class="ld-head"><h3>Move ${esc(s.mod.name)}</h3><button type="button" class="icon-btn" data-ld="close" aria-label="Close">✕</button></div>
-    <p class="muted">Now: ${esc(fmtDate(s.d, { weekday: true }))}, ${fmtMin(s.s)}–${fmtMin(s.e)}, room ${esc(s.r || "—")}. Only times when the group, the teacher and a room are all free are shown.</p>
+    <p class="muted">Now: ${esc(fmtDate(s.d, { weekday: true }))}, ${fmtMin(s.s)}–${fmtMin(s.e)}, room ${esc(s.r || "—")}. </p>
+    <p class="fit-note">This lesson lasts <b>${dur} minutes</b>. Each time below keeps the whole ${dur} minutes clear of every other lesson of this group, of the teacher, and of the room you pick.</p>
     <label>Day<input type="date" name="date" value="${esc(date)}" min="${todayISO()}" data-ld="date"></label>
-    <fieldset><legend>1. New start time <small class="muted">(${dur} min lesson)</small></legend>
+    <fieldset><legend>1. New time</legend>
       ${opts == null ? `<div class="boot inline sm"><div class="spinner"></div><span>Finding free times…</span></div>`
-        : byStart.size ? `<div class="slot-grid">${[...byStart.keys()].map((m) => `<button type="button" class="slot ${m === start ? "on" : ""}" data-ld="start" data-m="${m}">${fmtMin(m)}<small>${byStart.get(m).length} room${byStart.get(m).length === 1 ? "" : "s"}</small></button>`).join("")}</div>`
+        : byStart.size ? `<div class="slot-grid">${[...byStart.keys()].map((m) => `<button type="button" class="slot ${m === start ? "on" : ""}" data-ld="start" data-m="${m}">${fmtMin(m)}–${fmtMin(m + dur)}<small>${byStart.get(m).length} free room${byStart.get(m).length === 1 ? "" : "s"}</small></button>`).join("")}</div>`
         : `<p class="muted">No free time that day. Try another day.</p>`}</fieldset>
     ${start != null ? `<fieldset><legend>2. Room at ${fmtMin(start)}–${fmtMin(start + dur)}</legend><div class="slot-grid rooms">${rooms.map((o) => `<button type="button" class="slot ${o.room === room ? "on" : ""}" data-ld="room" data-r="${esc(o.room)}">${esc(o.room)}${o.same_room ? "<small>same room</small>" : ""}</button>`).join("")}</div></fieldset>` : ""}
-    <label>Message for students <small class="muted">(optional)</small><input name="note" maxlength="140" placeholder="e.g. Moved because of the exam in room 401"></label>
+    <label>Message for students and teachers <small class="muted">(optional)</small><input name="note" maxlength="140" placeholder="e.g. Moved because of the exam in room 401"></label>
     <div class="row-btns end"><button type="button" class="btn ghost" data-ld="back">Back</button><button class="btn primary" type="submit" ${room ? "" : "disabled"}>${room ? `Move to ${esc(fmtDate(date, { weekday: true }))} ${fmtMin(start)}, ${esc(room)}` : "Pick a time and room"}</button></div></form>`;
 }
 async function loadOpts() {
@@ -529,7 +533,7 @@ async function onLessonDlg(e) {
   if (act === "room") { MV.room = b.dataset.r; const n = d.querySelector("[name=note]")?.value; d.innerHTML = moveHtml(); if (n) d.querySelector("[name=note]").value = n; return; }
   if (act === "undo") {
     b.disabled = true;
-    try { await undoMove(MV.s.id); d.close(); await reloadLive(); toast("Lesson put back"); } catch (x) { toast(x.message, true); b.disabled = false; }
+    try { await undoMove(MV.s.id); STAFF_CH_AT = 0; d.close(); await reloadLive(); toast("Lesson put back"); } catch (x) { toast(x.message, true); b.disabled = false; }
   }
 }
 document.addEventListener("submit", async (e) => {
@@ -538,6 +542,7 @@ document.addEventListener("submit", async (e) => {
   const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Moving…";
   try {
     await moveLesson(MV.s.id, MV.date, MV.start, MV.room, e.target.note.value);
+    STAFF_CH_AT = 0;
     lessonDialog().close(); await reloadLive(); toast("Lesson moved. Students will see the change.");
   } catch (x) { toast(x.message, true); btn.disabled = false; btn.textContent = "Try again"; }
 });
@@ -567,6 +572,32 @@ function changesCard(list) {
       <span>Now <b>${esc(fmtDate(s.d, { weekday: true }))} ${fmtMin(s.s)}, room ${esc(s.r || "—")}</b></span>
       <small class="muted">Was ${esc(movedFromText(s))}${s.mv.note ? `. ${esc(s.mv.note)}` : ""}</small></button></li>`).join("")}</ul></section>`;
 }
+// Every teacher and admin is told about every timetable change across PTU (not only their own groups).
+let STAFF_CH = null, STAFF_CH_AT = 0;
+function staffChangesCard() {
+  if (!STAFF_CH || Date.now() - STAFF_CH_AT > 60000) {
+    STAFF_CH_AT = Date.now();
+    staffChanges().then((rows) => {
+      const changed = JSON.stringify(rows) !== JSON.stringify(STAFF_CH);
+      STAFF_CH = rows;
+      if (changed && location.hash.replace(/^#\/?/, "").split("/")[0] in { "": 1, home: 1 }) render();
+    }).catch(() => { STAFF_CH = STAFF_CH || []; });
+  }
+  const t = todayISO();
+  const list = (STAFF_CH || []).filter((c) => c.date >= t);
+  if (!list.length) return "";
+  const byId = new Map(S.idx.sessions.filter((s) => s.id).map((s) => [s.id, s]));
+  const mineN = list.filter((c) => c.mine).length;
+  return `<section class="card changes" aria-live="polite"><div class="card-h"><h3>Timetable changes</h3>
+    <span class="muted small">${list.length} across PTU${mineN ? `, ${mineN} in your groups` : ""}</span></div>
+    <ul class="change-list">${list.slice(0, 12).map((c) => {
+      const f = c.moved_from || {}, s = byId.get(c.id);
+      const inner = `<b>${esc(c.subject)}</b> <span class="muted">${esc(c.group_short)} ${esc(c.group_name)}${c.teachers ? ", " + esc(c.teachers) : ""}</span>
+        <span>Now <b>${esc(fmtDate(c.date, { weekday: true }))} ${fmtMin(c.start_min)}–${fmtMin(c.end_min)}, room ${esc(c.room || "—")}</b></span>
+        <small class="muted">Was ${esc(fmtDate(f.date, { weekday: true }))} ${fmtMin(f.start_min)}–${fmtMin(f.end_min)}, room ${esc(f.room || "—")}. Moved by ${esc(c.moved_by || "—")}${c.move_note ? `: ${esc(c.move_note)}` : ""}</small>`;
+      return `<li class="${c.mine ? "mine" : ""}">${s ? `<button class="link-row" data-action="lesson" data-k="${s.k}">${c.mine ? `<span class="tag">Your group</span>` : ""}${inner}</button>` : `<div class="link-row">${inner}</div>`}</li>`;
+    }).join("")}</ul></section>`;
+}
 const fmtIn = (m) => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim();
 
 function studentHome() {
@@ -590,7 +621,7 @@ function studentHome() {
     <section class="card"><div class="card-h"><h3>Your attendance</h3><a href="#/attendance" class="link">See every lesson</a></div>
       <div class="overview">${ring(totRec ? totP / totRec : null, "attended")}
         <div><p class="big">${totP} <small>of ${totRec} recorded lessons attended</small></p>
-        ${flagged.length ? `<p class="warn-text">${icon("alert")} ${plural(flagged.length, "module")} need${flagged.length === 1 ? "s" : ""} attention</p>` : `<p class="ok-text">You're on track in every subject.</p>`}</div></div>
+        ${flagged.length ? `<p class="warn-text">${icon("alert")} ${plural(flagged.length, "subject")} need${flagged.length === 1 ? "s" : ""} attention</p>` : `<p class="ok-text">You're on track in every subject.</p>`}</div></div>
       <ul class="mini-list">${b.attendance.map((m) => `<li><a href="#/attendance/${encodeURIComponent(m.sheet)}"><span>${esc(m.name)}</span><span class="r">${pct(m.me.stats.recPct)} ${flagChip(m.me.stats.flag)}</span></a></li>`).join("")}</ul>
     </section>
   </div>`;
@@ -606,13 +637,13 @@ function studentAttendance() {
   for (const l of all) tot[l.k]++;
   const rec = tot.P + tot.A + tot.U;
   const worst = mods[0].me.stats.flag;
-  const tabs = `<div class="seg-tabs">${[["modules", "By module"], ["lessons", "Every lesson"], ["months", "By month"]].map(([k, l]) =>
+  const tabs = `<div class="seg-tabs">${[["modules", "By subject"], ["lessons", "Every lesson"], ["months", "By month"]].map(([k, l]) =>
     `<button class="chip-btn ${view === k ? "active" : ""}" data-action="att-view" data-view="${k}">${l}</button>`).join("")}</div>`;
   const summary = `<section class="card att-summary"><div class="mc-row">${ring(rec ? tot.P / rec : null, "attended", "")}
     <div class="mc-stats"><div class="tiles">
       <div class="tile t-ok"><small>Present</small><strong>${tot.P}</strong></div><div class="tile t-warn"><small>Authorised absence</small><strong>${tot.A}</strong></div>
       <div class="tile t-bad"><small>Unauthorised absence</small><strong>${tot.U}</strong></div><div class="tile"><small>Not recorded</small><strong>${tot.n}</strong></div></div>
-      <p class="muted">${plural(rec, "lesson")} recorded across ${plural(mods.length, "module")}${tot.up ? ` · ${tot.up} still to come` : ""}${tot.x ? ` · ${tot.x} cancelled` : ""}. Lowest standing: ${flagChip(worst)}</p></div></div></section>`;
+      <p class="muted">${plural(rec, "lesson")} recorded across ${plural(mods.length, "subject")}${tot.up ? ` · ${tot.up} still to come` : ""}${tot.x ? ` · ${tot.x} cancelled` : ""}. Lowest standing: ${flagChip(worst)}</p></div></div></section>`;
   let body;
   if (view === "lessons") body = lessonList(all);
   else if (view === "months") body = monthTable(all);
@@ -624,7 +655,7 @@ function studentAttendance() {
         <p class="muted">Absence: ${pct(st.absPct, 1)} of ${st.planned} planned hours</p>${absenceBar(st)}</div></div>
         ${marksStrip(m, m.me.marks)}</a>`;
     }).join("")}</div>`;
-  return header("My attendance", `${plural(mods.length, "module")} · Group ${esc(b.user.group)}`) + summary + tabs + body + policyNote();
+  return header("My attendance", `${plural(mods.length, "subject")}, group ${esc(b.user.group)}`) + summary + tabs + body + policyNote();
 }
 
 // every attendance session of the signed-in student, with teacher & room from the matching timetable lesson
@@ -687,13 +718,13 @@ function studentModule(sheet) {
   const m = S.b.attendance.find((x) => x.sheet === sheet);
   if (!m) return notFound();
   const st = m.me.stats;
-  return header(esc(m.name), `${esc(m.code || "")}${m.leader ? " · Module leader: " + esc(m.leader) : ""}`, flagChip(st.flag), "#/attendance") + `
+  return header(esc(m.name), `${esc(m.code || "")}${m.leader ? " · Subject leader: " + esc(m.leader) : ""}`, flagChip(st.flag), "#/attendance") + `
   <section class="card"><div class="mc-row">${ring(st.recPct, "of recorded")}
-    <div class="mc-stats">${statTiles(st)}<p class="muted">Absence ${pct(st.absPct, 1)} · unauthorised ${pct(st.uaPct, 1)} of module hours</p>${absenceBar(st)}
+    <div class="mc-stats">${statTiles(st)}<p class="muted">Absence ${pct(st.absPct, 1)} · unauthorised ${pct(st.uaPct, 1)} of planned hours</p>${absenceBar(st)}
     <p class="action">${esc(S.b.settings.actions[st.flag] || "")}</p></div></div>
     ${marksStrip(m, m.me.marks)}<div class="legend"><span><i class="mk mk-P"></i>Present</span><span><i class="mk mk-A"></i>Authorised</span><span><i class="mk mk-U"></i>Unauthorised</span><span><i class="mk mk-n"></i>Not recorded</span><span><i class="mk mk-x"></i>Cancelled</span></div>
   </section>
-  <section class="card"><div class="card-h"><h3>Session history</h3><span class="muted">${plural(m.sessions.length, "session")}</span></div>${sessionTable(m, m.me.marks)}</section>${policyNote()}`;
+  <section class="card"><div class="card-h"><h3>Every lesson</h3><span class="muted">${plural(m.sessions.length, "lesson")}</span></div>${sessionTable(m, m.me.marks)}</section>${policyNote()}`;
 }
 
 function profile() {
@@ -701,7 +732,7 @@ function profile() {
   const rows = b.role === "student"
     ? [["Full name", [u.last, u.first, u.middle].filter(Boolean).join(" ")], ["Group", u.group], ["Number in group", u.no], ["Programme", u.programme], ["Level", u.level], ["Status", u.status], ["Username", b.username]]
     : [["Name", u.name], ["Role", b.role === "admin" ? "Academic Administration" : "Teacher"], ["Username", b.username],
-       ["Groups", Object.keys(b.timetable.groups).map((g) => S.idx.groupName(g)).join(", ")], ["Attendance modules", String(b.attendance.length)]];
+       ["Groups", Object.keys(b.timetable.groups).map((g) => S.idx.groupName(g)).join(", ")], ["Subjects", String(b.attendance.length)]];
   return header("Profile") + `<section class="card profile"><div class="avatar xl">${esc(initials(u.name))}</div>
     <dl>${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v ?? "—")}</dd></div>`).join("")}</dl>
     <button class="btn danger" data-action="logout">${icon("logout")} Sign out</button></section>
@@ -738,7 +769,7 @@ function staffHome() {
   const activeStudents = [...S.idx.students.values()].filter((s) => s.status === "Active").length;
   const hello = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
   const wi = weekInfo(mondayOf(t), "Semester");
-  return header(`${hello}${isAdmin ? "" : ", " + esc(b.user.name.split(" ")[0])}`, `${esc(fmtDate(t, { weekday: true, year: true }))}${wi.label ? ", " + esc(wi.label) : ""}`) + (isAdmin ? "" : nextTicket(source) + changesCard(source)) + `
+  return header(`${hello}${isAdmin ? "" : ", " + esc(b.user.name.split(" ")[0])}`, `${esc(fmtDate(t, { weekday: true, year: true }))}${wi.label ? ", " + esc(wi.label) : ""}`) + (isAdmin ? "" : nextTicket(source)) + (S.live ? staffChangesCard() : changesCard(S.idx.sessions)) + `
   <div class="kpis">
     <a class="kpi" href="#/groups"><small>Groups</small><strong>${Object.keys(b.timetable.groups).length}</strong></a>
     <a class="kpi" href="#/groups"><small>Students</small><strong>${activeStudents}</strong></a>
@@ -766,7 +797,7 @@ function staffTimetable(args) {
     return groupTimetable(gid, { picker: true });
   }
   if (args[0] === "group") return groupTimetable(args[1], { back: `#/groups/${encodeURIComponent(args[1])}` });
-  return weekView(S.idx.mine, { title: "My timetable", showGroup: true, calKey: "Semester" });
+  return weekView(S.idx.mine, { title: "My week", showGroup: true, calKey: "Semester" });
 }
 
 function groupTimetable(gid, { picker = false, back = "" } = {}) {
@@ -782,7 +813,7 @@ function groupTimetable(gid, { picker = false, back = "" } = {}) {
 function groupsList() {
   const b = S.b;
   const groups = Object.values(b.timetable.groups).sort((a, c) => (a.attGroup || "zz").localeCompare(c.attGroup || "zz") || a.short.localeCompare(c.short));
-  return header("Groups", b.role === "admin" ? "All groups" : "Groups you teach") + `<div class="group-grid">${groups.map((g) => {
+  return header(b.role === "admin" ? "Groups" : "My students", b.role === "admin" ? "All groups and their students" : "The groups you teach, and how their attendance is going") + `<div class="group-grid">${groups.map((g) => {
     const mods = S.idx.attByGroup[g.id] || [];
     const studs = new Set(); let flagged = new Set();
     for (const m of mods) for (const r of m.students) { if (r.status === "Active") studs.add(r.key); if (["MEETING", "AT RISK", "WARNING"].includes(r.stats.flag)) flagged.add(r.key); }
@@ -790,7 +821,7 @@ function groupsList() {
     return `<a class="card group-card" href="#/groups/${encodeURIComponent(g.id)}" style="--accent:${esc(g.color)}">
       <div class="gc-top"><span class="gc-code">${esc(g.attGroup || g.short)}</span>${flagged.size ? `<span class="chip flag-warning">${flagged.size} flagged</span>` : ""}</div>
       <h3>${esc(g.programme)}</h3><p class="muted">${esc(g.short)} · ${esc(g.name)}</p>
-      <p class="gc-stats"><span><b>${studs.size}</b> students</span><span><b>${mods.length}</b> attendance modules</span>${mine != null ? `<span><b>${mine}</b> of your lessons</span>` : ""}</p></a>`;
+      <p class="gc-stats"><span><b>${studs.size}</b> students</span><span><b>${mods.length}</b> subjects</span>${mine != null ? `<span><b>${mine}</b> of your lessons</span>` : ""}</p></a>`;
   }).join("")}</div>`;
 }
 
@@ -812,11 +843,11 @@ function groupDetail(gid) {
     ${list.map(({ r, P, rec, worst }) => `<tr class="clickable" data-href="#/student/${encodeURIComponent(r.key)}"><td>${esc(r.no)}</td><td><a href="#/student/${encodeURIComponent(r.key)}">${esc(studentName(r))}</a><small class="muted block">${esc(r.middle || "")}</small></td><td>${esc(r.status)}</td><td class="num">${rec ? pct(P / rec) : "—"}</td><td>${flagChip(r.status !== "Active" ? "Inactive" : worst)}</td></tr>`).join("")}
     </tbody></table></div>` : `<div class="empty">${icon("users")}<p>No attendance sheets for this group are assigned to you.</p></div>`}
   </section>
-  <section class="card"><div class="card-h"><h3>Attendance modules</h3></div>${moduleCards(mods)}</section>`;
+  <section class="card"><div class="card-h"><h3>Subjects</h3></div>${moduleCards(mods)}</section>`;
 }
 
 function moduleCards(mods) {
-  if (!mods.length) return `<div class="empty">${icon("check")}<p>No attendance modules.</p></div>`;
+  if (!mods.length) return `<div class="empty">${icon("check")}<p>No subjects yet.</p></div>`;
   return `<div class="mod-grid">${mods.map((m) => {
     const act = m.students.filter((r) => r.status === "Active");
     const P = act.reduce((a, r) => a + r.stats.P, 0), rec = act.reduce((a, r) => a + r.stats.rec, 0);
@@ -827,7 +858,7 @@ function moduleCards(mods) {
       <div class="card-h"><div><h3>${esc(m.name)}</h3><p class="muted">Group ${esc(m.group)}${m.code ? " · " + esc(m.code) : ""}</p></div><span class="gc-code">${esc(m.group)}</span></div>
       ${m.selfAdded ? `<p class="self-added">Added by you <button class="btn sm ghost" data-action="remove-module" data-sheet="${esc(m.sheet)}">Remove</button></p>` : ""}
       <div class="mc-row">${ring(rec ? P / rec : null, "attended", "sm")}<div class="mc-stats">
-        <p><b>${act.length}</b> students · <b>${done}</b> of ${m.planned} sessions recorded</p>
+        <p><b>${act.length}</b> students · <b>${done}</b> of ${m.planned} lessons recorded</p>
         <p class="flags">${Object.entries(fl).map(([k, v]) => v ? `<span class="chip ${flagClass(k)}">${v} ${esc(k.toLowerCase())}</span>` : "").join("") || `<span class="chip flag-ok">All OK</span>`}</p>
       </div></div></a>`;
   }).join("")}</div>`;
@@ -837,15 +868,15 @@ function staffAttendance(query) {
   const b = S.b;
   if (query.get("flag")) {
     const rows = attentionRows();
-    return header("Students needing attention", `${plural(rows.length, "module record")} flagged`, "", "#/attendance") +
-      `<section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Student</th><th>Group</th><th>Module</th><th class="num">Absence</th><th class="num">Unauthorised</th><th>Flag</th></tr></thead><tbody>
+    return header("Students needing attention", `${plural(rows.length, "subject record")} flagged`, "", "#/attendance") +
+      `<section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Student</th><th>Group</th><th>Subject</th><th class="num">Absence</th><th class="num">Unauthorised</th><th>Flag</th></tr></thead><tbody>
       ${rows.map(({ mod, r }) => `<tr class="clickable" data-href="#/attendance/${encodeURIComponent(mod.sheet)}/${encodeURIComponent(r.key)}"><td><a href="#/attendance/${encodeURIComponent(mod.sheet)}/${encodeURIComponent(r.key)}">${esc(studentName(r))}</a></td><td>${esc(mod.group)}</td><td>${esc(mod.name)}</td><td class="num">${pct(r.stats.absPct, 1)}</td><td class="num">${pct(r.stats.uaPct, 1)}</td><td>${flagChip(r.stats.flag)}</td></tr>`).join("")}
       </tbody></table></div></section>${policyNote()}`;
   }
   const byGroup = {};
   for (const m of b.attendance) (byGroup[m.group] ||= []).push(m);
   const addBtn = b.role === "teacher" && S.live ? `<button class="btn primary" data-action="add-group">+ Add a group</button>` : "";
-  return header("Attendance", `${plural(b.attendance.length, "module")} across ${plural(Object.keys(byGroup).length, "group")}`,
+  return header("Registers", `${plural(b.attendance.length, "subject")} across ${plural(Object.keys(byGroup).length, "group")}`,
     `<div class="row-btns">${addBtn}<a class="btn ghost" href="#/attendance?flag=any">${icon("alert")} Flagged students</a></div>`) +
     (b.role === "teacher" && S.live ? `<p class="muted small hint">You see the groups you teach. Covering another class? Use <b>Add a group</b> to take its attendance too.</p>` : "") +
     Object.entries(byGroup).sort(([a], [c]) => a.localeCompare(c, undefined, { numeric: true })).map(([g, mods]) =>
@@ -872,7 +903,7 @@ function staffModule(sheet) {
   const rows = m.students.filter((r) => f === "all" || r.stats.flag === f);
   const table = `<div class="table-wrap"><table class="tbl sortable" id="mod-table"><thead><tr>
       <th data-sort="no" class="num">No.</th><th data-sort="name">Student</th><th data-sort="P" class="num">P</th><th data-sort="AA" class="num">AA</th><th data-sort="UA" class="num">UA</th>
-      <th data-sort="rec" class="num">Attended (recorded)</th><th data-sort="abs" class="num">Absence (module hrs)</th><th data-sort="flag">Flag</th></tr></thead><tbody>
+      <th data-sort="rec" class="num">Attended (recorded)</th><th data-sort="abs" class="num">Absence (of planned hours)</th><th data-sort="flag">Flag</th></tr></thead><tbody>
     ${rows.map((r) => `<tr class="clickable" data-href="#/attendance/${encodeURIComponent(sheet)}/${encodeURIComponent(r.key)}" data-no="${r.no}" data-name="${esc(studentName(r))}" data-p="${r.stats.P}" data-aa="${r.stats.AA}" data-ua="${r.stats.UA}" data-rec="${r.stats.recPct ?? -1}" data-abs="${r.stats.flagPct}" data-flag="${FLAG_ORDER[r.stats.flag]}">
       <td class="num">${esc(r.no)}</td><td><a href="#/attendance/${encodeURIComponent(sheet)}/${encodeURIComponent(r.key)}">${esc(studentName(r))}</a>${r.status !== "Active" ? ` <span class="tag">${esc(r.status)}</span>` : ""}</td>
       <td class="num">${r.stats.P}</td><td class="num">${r.stats.AA}</td><td class="num">${r.stats.UA}</td><td class="num">${pct(r.stats.recPct)}</td>
@@ -901,9 +932,9 @@ function staffStudentModule(sheet, key) {
   const st = r.stats;
   return header(esc(studentName(r)), `${esc(m.name)} · Group ${esc(m.group)} · No. ${esc(r.no)}${r.middle ? " · " + esc(r.middle) : ""}`, flagChip(st.flag), `#/attendance/${encodeURIComponent(sheet)}`) + `
   <section class="card"><div class="mc-row">${ring(st.recPct, "of recorded")}<div class="mc-stats">${statTiles(st)}
-    <p class="muted">Absence ${pct(st.absPct, 1)} · unauthorised ${pct(st.uaPct, 1)} of module hours</p>${absenceBar(st)}
-    <p class="action">${esc(S.b.settings.actions[st.flag] || "")}</p><a class="link" href="#/student/${encodeURIComponent(key)}">All modules for this student →</a></div></div>${marksStrip(m, r.marks)}</section>
-  <section class="card"><div class="card-h"><h3>Session history</h3></div>${sessionTable(m, r.marks)}</section>`;
+    <p class="muted">Absence ${pct(st.absPct, 1)} · unauthorised ${pct(st.uaPct, 1)} of planned hours</p>${absenceBar(st)}
+    <p class="action">${esc(S.b.settings.actions[st.flag] || "")}</p><a class="link" href="#/student/${encodeURIComponent(key)}">All subjects for this student →</a></div></div>${marksStrip(m, r.marks)}</section>
+  <section class="card"><div class="card-h"><h3>Every lesson</h3></div>${sessionTable(m, r.marks)}</section>`;
 }
 
 function staffStudent(key) {
@@ -914,7 +945,7 @@ function staffStudent(key) {
   const gid = s.modules[0]?.mod.timetableGroup;
   return header(esc(studentName(s)), `Group ${esc(s.group)} · No. ${esc(s.no)}${s.middle ? " · " + esc(s.middle) : ""} · ${esc(s.status)}`,
     gid ? `<a class="btn ghost" href="#/timetable/group/${encodeURIComponent(gid)}">${icon("calendar")} Timetable</a>` : "", gid ? `#/groups/${encodeURIComponent(gid)}` : "#/groups") + `
-  <section class="card"><div class="overview">${ring(rec ? P / rec : null, "attended")}<div><p class="big">${P} <small>of ${rec} recorded hours across ${plural(s.modules.length, "module")}</small></p></div></div></section>
+  <section class="card"><div class="overview">${ring(rec ? P / rec : null, "attended")}<div><p class="big">${P} <small>of ${rec} recorded hours across ${plural(s.modules.length, "subject")}</small></p></div></div></section>
   <div class="mod-grid">${s.modules.map(({ mod, row }) => `<a class="card mod-card" href="#/attendance/${encodeURIComponent(mod.sheet)}/${encodeURIComponent(key)}">
     <div class="card-h"><div><h3>${esc(mod.name)}</h3><p class="muted">${esc(mod.code || "")}</p></div>${flagChip(row.stats.flag)}</div>
     <p><b>${row.stats.P}</b> present · <b>${row.stats.AA}</b> authorised · <b>${row.stats.UA}</b> unauthorised · ${pct(row.stats.recPct)} attended</p>${absenceBar(row.stats)}${marksStrip(mod, row.marks)}</a>`).join("")}</div>`;
@@ -958,7 +989,7 @@ function sessionLabel(s) {
 function takeAttendance(sheet, idxArg) {
   const m = S.b.attendance.find((x) => x.sheet === sheet);
   if (!m || !S.b.live) return notFound();
-  if (!m.editable) return header("Take attendance", "", "", `#/attendance/${encodeURIComponent(sheet)}`) + `<section class="card empty">${icon("lock")}<p>You can view this module but not record attendance for it.</p></section>`;
+  if (!m.editable) return header("Take attendance", "", "", `#/attendance/${encodeURIComponent(sheet)}`) + `<section class="card empty">${icon("lock")}<p>You can view this subject but not record attendance for it.</p></section>`;
   const wait = needMarks([m]); if (wait) return wait;
   let idx = idxArg != null && idxArg !== "" ? Number(idxArg) : defaultSessionIdx(m);
   if (!(idx >= 0 && idx < m.sessions.length)) idx = 0;
@@ -972,9 +1003,9 @@ function takeAttendance(sheet, idxArg) {
   return header("Take attendance", `${esc(m.name)} · Group ${esc(m.group)}`, `<a class="btn ghost" href="#/attendance/${encodeURIComponent(sheet)}">Done</a>`, `#/attendance/${encodeURIComponent(sheet)}`) + `
   <section class="card take">
     <div class="week-bar">
-      <a class="icon-btn" href="${base}${Math.max(0, idx - 1)}" aria-label="Previous session">${icon("left")}</a>
-      <select class="week-select" data-action="take-session" data-base="${esc(base)}" aria-label="Choose session">${opts}</select>
-      <a class="icon-btn" href="${base}${Math.min(m.sessions.length - 1, idx + 1)}" aria-label="Next session">${icon("right")}</a>
+      <a class="icon-btn" href="${base}${Math.max(0, idx - 1)}" aria-label="Previous lesson">${icon("left")}</a>
+      <select class="week-select" data-action="take-session" data-base="${esc(base)}" aria-label="Choose lesson">${opts}</select>
+      <a class="icon-btn" href="${base}${Math.min(m.sessions.length - 1, idx + 1)}" aria-label="Next lesson">${icon("right")}</a>
     </div>
     <div class="take-meta">
       <label>Lesson status
@@ -1071,7 +1102,7 @@ function render() {
   let html, active = page;
   if (role === "student") {
     if (page === "home") html = studentHome();
-    else if (page === "timetable") html = weekView(S.idx.sessions, { title: "My timetable", calKey: calendarKeyFor([S.b.user.timetableGroup]) });
+    else if (page === "timetable") html = weekView(S.idx.sessions, { title: "My week", calKey: calendarKeyFor([S.b.user.timetableGroup]) });
     else if (page === "attendance") html = args[0] ? studentModule(args[0]) : studentAttendance();
     else if (page === "profile") html = profile();
     else html = notFound();
@@ -1117,6 +1148,17 @@ app.addEventListener("click", (e) => {
     if (act === "day") { S.day = Number(a.dataset.day); return render(); }
     if (act === "mod-filter") { S.prefs.modFilter = a.dataset.flag; savePrefs(); return render(); }
     if (act === "lesson") { e.preventDefault(); return openLesson(Number(a.dataset.k)); }
+    if (act === "take-new") {
+      e.preventDefault(); a.disabled = true; a.textContent = "Opening…";
+      const s = S.idx.sessions[Number(a.dataset.k)];
+      document.getElementById("ldlg")?.close();
+      return addSession(a.dataset.sheet, s.d, `${fmtMin(s.s)} - ${fmtMin(s.e)}`, s.t)
+        .then(reloadLive).then(() => {
+          const m = S.b.attendance.find((x) => x.sheet === a.dataset.sheet);
+          const i = m.sessions.findIndex((x) => x.date === s.d && (x.time || "").replace(/\s/g, "").startsWith(fmtMin(s.s)));
+          location.hash = `#/attendance/${encodeURIComponent(m.sheet)}/take/${i}`;
+        }).catch((x) => { toast(x.message, true); a.disabled = false; });
+    }
     if (act === "add-group") { e.preventDefault(); return openAddGroup(); }
     if (act === "remove-module") {
       e.preventDefault();

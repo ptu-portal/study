@@ -62,7 +62,7 @@ export async function planImport(sb, ds, { marksPolicy = "merge" } = {}) {
   if (ds.modules) {
     const curMods = new Set((await all(sb, "modules", "id")).map((r) => r.id));
     C("modules", { new: ds.modules.filter((m) => !curMods.has(m.id)).length, total: ds.modules.length });
-    const curSess = await all(sb, "sessions", "id,module_id,seq,status");
+    const curSess = await all(sb, "sessions", "id,module_id,seq,status,web_only");
     const sessKey = new Map(curSess.map((s) => [`${s.module_id}|${s.seq}`, s]));
     C("sessions", { new: ds.sessions.filter((s) => !sessKey.has(`${s.module_id}|${s.seq}`)).length, total: ds.sessions.length });
 
@@ -88,7 +88,7 @@ export async function planImport(sb, ds, { marksPolicy = "merge" } = {}) {
         if (excelKeys.has(key)) continue;
         const sid = Number(key.split("|")[0]);
         const sess = curSess.find((x) => x.id === sid);
-        if (!sess || !importedModules.has(sess.module_id)) continue;
+        if (!sess || sess.web_only || !importedModules.has(sess.module_id)) continue;
         if (cur.source === "excel" || marksPolicy === "excel") plan.marks.remove.push({ session_id: sid, student_id: cur.student_id });
       }
     }

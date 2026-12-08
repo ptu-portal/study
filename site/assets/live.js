@@ -15,6 +15,8 @@ export async function teacherAddModule(id) { const { error } = await sb.rpc("tea
 export async function moveOptions(id, date) { const { data, error } = await sb.rpc("lesson_move_options", { p_lesson: id, p_date: date }); if (error) throw error; return data; }
 export async function moveLesson(id, date, start, room, note) { const { error } = await sb.rpc("move_lesson", { p_lesson: id, p_date: date, p_start: start, p_room: room, p_note: note || null }); if (error) throw error; }
 export async function undoMove(id) { const { error } = await sb.rpc("undo_move_lesson", { p_lesson: id }); if (error) throw error; }
+export async function addSession(module, date, time, type) { const { data, error } = await sb.rpc("teacher_add_session", { p_module: module, p_date: date, p_time: time, p_type: type || null }); if (error) throw error; return data; }
+export async function staffChanges() { const { data, error } = await sb.rpc("staff_lesson_changes"); if (error) throw error; return data || []; }
 export async function teacherRemoveModule(id) { const { error } = await sb.rpc("teacher_remove_module", { p_module: id }); if (error) throw error; }
 
 export function initLive(meta) {
@@ -123,7 +125,17 @@ export async function loadLive() {
 
   const studentById = Object.fromEntries(students.map((s) => [s.id, s]));
   const sessByModule = {};
-  for (const s of sessions) (sessByModule[s.module_id] ||= []).push({ id: s.id, seq: s.seq, wk: s.wk, tw: s.tw, date: s.date, day: s.day, time: s.time, type: s.type, status: s.status });
+  for (const s of sessions) (sessByModule[s.module_id] ||= []).push({ id: s.id, seq: s.seq, wk: s.wk, tw: s.tw, date: s.date, day: s.day, time: s.time, type: s.type, status: s.status, webOnly: s.web_only });
+  // lessons added on the website go in date order among the register's lessons
+  for (const list of Object.values(sessByModule)) {
+    const extra = list.filter((x) => x.webOnly); if (!extra.length) continue;
+    const base = list.filter((x) => !x.webOnly);
+    for (const e of extra.sort((a, b) => (a.date || "").localeCompare(b.date || ""))) {
+      const at = base.findIndex((x) => x.date && e.date && x.date > e.date);
+      base.splice(at < 0 ? base.length : at, 0, e);
+    }
+    list.splice(0, list.length, ...base);
+  }
   const modTeacherNames = {};
   for (const mt of modTeachers) (modTeacherNames[mt.module_id] ||= []).push(teacherName[mt.teacher_id] || mt.teacher_id);
 
