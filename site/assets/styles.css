@@ -427,3 +427,106 @@ td.row-btns { white-space: nowrap; }
 @media (max-width: 600px) { .lesson-row { grid-template-columns: 38px 1fr; } .lesson-row .chip { grid-column: 2; justify-self: start; } }
 .tt-edit { table-layout: fixed; min-width: 640px; }
 .tt-edit td { overflow: hidden; text-overflow: ellipsis; }
+
+/* =====================================================================================
+   Design v3 — "clinic clarity"
+   One legible family (Atkinson Hyperlegible Next, made for low-vision readers), larger
+   base size, 44px touch targets, sentence-case labels, flatter surfaces: hierarchy comes
+   from type size and spacing. The one bold element is the "now / next lesson" ticket.
+   ===================================================================================== */
+@font-face { font-family: "Atkinson Next"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/atkinson-hyperlegible-next-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Atkinson Next"; font-style: normal; font-weight: 400; font-display: swap; src: url(fonts/atkinson-hyperlegible-next-latin-ext-400-normal.woff2) format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+20A0-20C0,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Atkinson Next"; font-style: normal; font-weight: 600; font-display: swap; src: url(fonts/atkinson-hyperlegible-next-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Atkinson Next"; font-style: normal; font-weight: 600; font-display: swap; src: url(fonts/atkinson-hyperlegible-next-latin-ext-600-normal.woff2) format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+20A0-20C0,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Atkinson Next"; font-style: normal; font-weight: 700; font-display: swap; src: url(fonts/atkinson-hyperlegible-next-latin-700-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Atkinson Next"; font-style: normal; font-weight: 700; font-display: swap; src: url(fonts/atkinson-hyperlegible-next-latin-ext-700-normal.woff2) format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+20A0-20C0,U+2C60-2C7F,U+A720-A7FF; }
+
+:root {
+  /* pharmacy green, ward grey, vial amber, prescription red */
+  --brand: #145a47; --brand-2: #0f4a3a; --brand-soft: #e3efe9; --accent: #c98a12;
+  --bg: #eef1ef; --surface: #ffffff; --surface-2: #f6f8f7; --line: #d9e0dc; --line-2: #e8ece9;
+  --text: #17211e; --muted: #4f5d58; --faint: #6f7d78;
+  --ok: #1b6e45; --warn: #8a5a00; --risk: #a8400b; --bad: #b3261e;
+  --radius: 12px; --radius-sm: 8px; --shadow: none;
+  --font: "Atkinson Next", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --brand: #6cc4a6; --brand-2: #57b393; --brand-soft: #16302a; --bg: #0e1513; --surface: #151d1b; --surface-2: #1a2421; --line: #2a3632; --line-2: #202a27; --text: #e8efec; --muted: #a9b8b2; --faint: #8b9b95; --shadow: none; }
+}
+body { font-size: 16px; line-height: 1.55; }
+.num, .kpi strong, .tile strong, .l-time { font-variant-numeric: tabular-nums; }
+h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -.015em; }
+h2 { font-size: 1.3rem; } h3 { font-size: 1.08rem; font-weight: 700; }
+.page-head p, .page-head .sub { font-size: 1rem; }
+
+/* focus that everyone can see, and motion only when people want it */
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* surfaces: one border, no floating shadows */
+.card, .kpi { box-shadow: none; border-color: var(--line); border-radius: var(--radius); }
+.card { padding: 18px; }
+.kpi strong { font-size: 2rem; }
+
+/* controls: 44px targets */
+.btn { min-height: 44px; border-radius: 10px; padding: 10px 18px; }
+.btn.sm { min-height: 36px; padding: 6px 12px; font-size: .9rem; }
+.chip-btn { min-height: 38px; padding: 6px 14px; font-size: .9rem; }
+.icon-btn { width: 44px; height: 44px; }
+input, select, textarea { font: inherit; }
+.toolbar input.search, .toolbar select, .toolbar input[type=date], .form input:not([type=checkbox]):not([type=radio]), .form select, .form textarea { min-height: 44px; }
+input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-color: var(--brand); }
+
+/* labels in sentence case, never shouting */
+.tbl th { text-transform: none; letter-spacing: 0; font-size: .85rem; font-weight: 700; color: var(--muted); }
+.tbl td { padding: 10px 8px; }
+.chip { font-size: .8rem; letter-spacing: 0; padding: 3px 10px; }
+.kpi small, .tile small { font-size: .85rem; }
+.lesson-list .month-h { text-transform: none; letter-spacing: 0; font-size: .95rem; color: var(--text); }
+
+/* navigation */
+.side-nav a { min-height: 44px; font-size: 1rem; }
+.side-nav a.active { background: var(--brand); color: #fff; }
+.tabbar a { font-size: .75rem; min-height: 52px; color: var(--muted); }
+.tabbar a.active { color: var(--brand); font-weight: 700; }
+.tabbar a.active .ic { stroke-width: 2.4; }
+
+/* login: calm and plain */
+.login-hero { background: var(--brand); }
+.login-hero::after { display: none; }
+.login-hero h2 { font-weight: 700; line-height: 1.2; }
+.hero-list li { font-size: 1.02rem; }
+.login-card input[type=text], .login-card input:not([type]), .login-card input[type=password] { min-height: 48px; font-size: 1.05rem; }
+.login-card .btn.block { min-height: 52px; font-size: 1.08rem; }
+
+/* the "now / next" ticket */
+.ticket { display: grid; grid-template-columns: 1fr auto; margin: 0 0 18px; border-radius: 16px; overflow: hidden; border: 1px solid var(--edge); background: var(--surface); }
+.ticket .tk-main { padding: 18px 20px; border-left: 8px solid var(--edge); background: color-mix(in srgb, var(--tint) 55%, var(--surface)); display: grid; gap: 4px; }
+.ticket .tk-when { margin: 0; font-weight: 700; color: var(--brand); font-size: .95rem; }
+.ticket h2 { font-size: 1.45rem; line-height: 1.2; }
+.ticket .tk-time { margin: 0; font-size: 1.15rem; font-weight: 600; }
+.ticket .tk-who { margin: 0; color: var(--muted); }
+.ticket .tk-main .take-btn, .ticket .tk-main .btn { justify-self: start; margin-top: 8px; }
+.ticket .tk-room { display: grid; place-content: center; text-align: center; padding: 16px 22px; background: var(--brand); color: #fff; min-width: 116px;
+  border-left: 2px dashed color-mix(in srgb, var(--surface) 70%, transparent); }
+.ticket .tk-room small { font-size: .85rem; opacity: .85; }
+.ticket .tk-room strong { font-size: 2.1rem; line-height: 1.05; letter-spacing: -.02em; word-break: break-word; max-width: 9ch; }
+@media (max-width: 520px) { .ticket .tk-room { min-width: 92px; padding: 12px; } .ticket .tk-room strong { font-size: 1.6rem; } .ticket h2 { font-size: 1.25rem; } }
+
+/* teacher: add a group */
+.hint { margin: -6px 0 16px; }
+.self-added { margin: -4px 0 8px; font-size: .88rem; color: var(--brand); font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.pick-list { max-height: 55vh; overflow: auto; display: grid; gap: 12px; }
+.pick-list h4 { margin: 4px 0; }
+.pick-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-2); }
+.pick-row .btn.done { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-soft); }
+[data-find][hidden] { display: none; }
+
+/* admin: bulk actions */
+.bulk-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; margin: 0 0 12px; border-radius: 10px; background: var(--surface-2); border: 1px dashed var(--line); color: var(--muted); }
+.bulk-bar.on { background: var(--brand-soft); border: 1px solid var(--brand); color: var(--text); }
+.bulk-bar b { margin-right: 6px; }
+.tbl .chk { width: 36px; }
+.tbl tr.selected > td, .tbl tr.selected > td.row-btns { background: var(--brand-soft); }
+td.row-btns { display: table-cell; white-space: nowrap; text-align: right; }
+td.row-btns > * + * { margin-left: 8px; }

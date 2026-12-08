@@ -8,6 +8,12 @@ let sb = null, cfg = null;
 
 export const getClient = () => sb;
 
+export async function teacherAllModules() {
+  const { data, error } = await sb.rpc("teacher_all_modules"); if (error) throw error; return data;
+}
+export async function teacherAddModule(id) { const { error } = await sb.rpc("teacher_add_module", { p_module: id }); if (error) throw error; }
+export async function teacherRemoveModule(id) { const { error } = await sb.rpc("teacher_remove_module", { p_module: id }); if (error) throw error; }
+
 export function initLive(meta) {
   cfg = meta.supabase;
   // eslint-disable-next-line no-undef
@@ -123,6 +129,7 @@ export async function loadLive() {
     const mod = {
       sheet: m.id, group: m.group_code, programme: ttGroups[m.group_id]?.programme, code: m.code, name: m.name, leader: m.leader,
       teachers: (modTeacherNames[m.id] || []).sort(), planned: m.planned || sess.filter((s) => !s.status).length, sessions: sess,
+      selfAdded: prof.role === "teacher" && modTeachers.some((x) => x.module_id === m.id && x.teacher_id === prof.teacher_id && x.self_added),
       timetableGroup: m.group_id, ttModules: m.timetable_modules || [], marksLoaded: loadAllMarks, editable: prof.role === "admin" || (prof.role === "teacher" && (modTeacherNames[m.id] || []).includes(teacherName[prof.teacher_id])),
     };
     const rows = studs.map((s) => {

@@ -180,6 +180,8 @@ class H(SimpleHTTPRequestHandler):
                     pass
                 c.execute("set local role service_role" if self.is_service() else ("set local role authenticated" if uid else "set local role anon"))
                 c.execute("select set_config('request.jwt.claim.sub', %s, true)", (uid or "",))
+                role = "service_role" if self.is_service() else ("authenticated" if uid else "anon")
+                c.execute("select set_config('request.jwt.claims', %s, true)", (json.dumps({"role": role, "sub": uid or ""}),))
                 if method == "GET":
                     cols = qd.get("select", "*")
                     csql = sql.SQL("*") if cols == "*" else sql.SQL(",").join(ident(x) for x in cols.split(","))
@@ -204,7 +206,11 @@ class H(SimpleHTTPRequestHandler):
                     fn = p.path.split("/rpc/")[1]
                     args = self.body() or {}
                     named = sql.SQL(",").join(sql.SQL("{} => %s").format(ident(k)) for k in args)
-                    row = c.execute(sql.SQL("select to_jsonb({}({}))").format(sql.Identifier("portal", fn), named), list(args.values())).fetchone()
+                    rs = c.execute("select bool_or(proretset) from pg_proc where pronamespace = 'portal'::regnamespace and proname = %s", (fn,)).fetchone()[0]
+                    if rs:
+                        row = c.execute(sql.SQL("select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from {}({}) t").format(sql.Identifier("portal", fn), named), list(args.values())).fetchone()
+                    else:
+                        row = c.execute(sql.SQL("select to_jsonb({}({}))").format(sql.Identifier("portal", fn), named), list(args.values())).fetchone()
                     c.commit()
                     return self.send_json(200, row[0])
                 if method == "POST":

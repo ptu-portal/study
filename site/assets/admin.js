@@ -10,7 +10,7 @@ let pendingPlan = null; // import preview waiting for "Apply"
 let lastResult = null;
 let C = null;           // context from app.js (helpers, render, toast, reload)
 
-const TABS = [["", "Overview"], ["sync", "Excel & OneDrive"], ["timetable", "Timetable"], ["students", "Students"], ["teachers", "Teachers"],
+const TABS = [["", "Overview"], ["sync", "Excel & OneDrive"], ["timetable", "Timetable"], ["groups", "Groups"], ["students", "Students"], ["teachers", "Teachers"],
   ["modules", "Modules"], ["logins", "Logins"], ["settings", "Settings"], ["activity", "Activity"]];
 
 async function all(table, select = "*", build = (q) => q) {
@@ -52,7 +52,7 @@ export function adminView(args, ctx) {
   const tab = args[0] || "";
   const nav = `<nav class="admin-tabs">${TABS.map(([k, l]) => `<a href="#/admin${k ? "/" + k : ""}" class="${k === tab ? "active" : ""}">${l}</a>`).join("")}</nav>`;
   const wait = need(); if (wait) return C.header("Admin panel") + nav + wait;
-  const body = { "": overview, sync: syncPage, timetable: timetablePage, students: studentsPage, teachers: teachersPage, modules: modulesPage, logins: loginsPage,
+  const body = { "": overview, sync: syncPage, timetable: timetablePage, groups: groupsPage, students: studentsPage, teachers: teachersPage, modules: modulesPage, logins: loginsPage,
     settings: settingsPage, activity: activityPage }[tab];
   return body ? body(args.slice(1)) .replace("<!--NAV-->", nav) : C.notFound();
 }
@@ -356,6 +356,46 @@ async function deleteLesson(b) {
     <button class="btn ghost" data-admin="close">Cancel</button></div></div>`);
 }
 
+// ------------------------------------------------------------------ selection (bulk actions)
+const SEL = { students: new Set(), logins: new Set(), teachers: new Set() };
+const selBox = (kind, id) => `<input type="checkbox" class="sel" aria-label="Select" data-sel="${kind}" value="${esc(id)}" ${SEL[kind].has(id) ? "checked" : ""}>`;
+const selAll = (kind, ids) => `<input type="checkbox" class="sel" aria-label="Select all shown" data-sel-all="${kind}" data-ids="${esc(ids.join("\n"))}" ${ids.length && ids.every((i) => SEL[kind].has(i)) ? "checked" : ""}>`;
+function bulkBar(kind, actions) {
+  const n = SEL[kind].size;
+  return `<div class="bulk-bar ${n ? "on" : ""}" role="region" aria-label="Actions for selected">
+    <b>${n} selected</b>${actions.map(([act, label, cls]) => `<button class="btn sm ${cls || ""}" data-admin="${act}" ${n ? "" : "disabled"}>${label}</button>`).join("")}
+    <button class="btn sm ghost" data-admin="sel-clear" data-kind="${kind}" ${n ? "" : "disabled"}>Clear selection</button></div>`;
+}
+
+// ------------------------------------------------------------------ groups
+function groupsPage() {
+  const count = (g) => A.students.filter((s) => s.group_id === g.id).length;
+  const gs = [...A.groups].sort((a, b) => a.programme.localeCompare(b.programme) || a.name.localeCompare(b.name));
+  return page("Groups", `${A.groups.length} groups`, `<button class="btn primary" data-admin="edit-group" data-id="">+ Add group</button>`, `
+  <section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Attendance code</th><th>Group</th><th>Programme</th><th class="num">Students</th><th>Teachers</th><th></th></tr></thead><tbody>
+  ${gs.map((g) => `<tr><td>${g.code ? `<b>${esc(g.code)}</b>` : `<span class="muted">none</span>`}</td><td><span class="swatch" style="background:${esc(g.color || "#ccc")};border-color:${esc(g.color || "#ccc")}"></span>${esc(g.short)} ${esc(g.name)}</td>
+    <td>${esc(g.programme)}</td><td class="num">${count(g)}</td>
+    <td><small>${esc(A.groupTeachers.filter((x) => x.group_id === g.id).map((x) => A.teachers.find((t) => t.id === x.teacher_id)?.name).filter(Boolean).join(", ")) || "—"}</small></td>
+    <td class="row-btns"><button class="btn sm" data-admin="edit-group" data-id="${esc(g.id)}">Edit</button><a class="btn sm ghost" href="#/timetable/group/${encodeURIComponent(g.id)}">Timetable</a></td></tr>`).join("")}
+  </tbody></table></div>
+  <p class="muted small">The attendance code links a timetable group to its sheet in the Excel tracker (for example 308).</p></section>`);
+}
+
+function groupForm(id) {
+  const g = A.groups.find((x) => x.id === id) || { calendar: "Semester", color: "#2F6F5E" };
+  const n = A.students.filter((s) => s.group_id === id).length;
+  return form(id ? "Edit group" : "Add group", "save-group", `
+    <input type="hidden" name="id" value="${esc(id || "")}">
+    <div class="f2"><label>Short name<input name="short" required value="${esc(g.short || "")}" placeholder="e.g. IPC"></label>
+    <label>Group name<input name="name" required value="${esc(g.name || "")}" placeholder="e.g. Group 1"></label></div>
+    <label>Programme<input name="programme" required value="${esc(g.programme || "")}" list="progs"><datalist id="progs">${[...new Set(A.groups.map((x) => x.programme))].map((p) => `<option>${esc(p)}</option>`).join("")}</datalist></label>
+    <div class="f3"><label>Attendance code<input name="code" value="${esc(g.code || "")}" placeholder="e.g. 308"></label>
+    <label>Calendar<select name="calendar">${[...new Set(["Semester", ...A.groups.map((x) => x.calendar)])].map((c) => opt(c, c, c === g.calendar)).join("")}</select></label>
+    <label>Colour<input type="color" name="color" value="${esc(g.color || "#2F6F5E")}"></label></div>
+    <fieldset><legend>Teachers who see this group</legend><div class="checks">${[...A.teachers].sort((a, b) => a.name.localeCompare(b.name)).map((t) => `<label><input type="checkbox" name="gt" value="${esc(t.id)}" ${A.groupTeachers.some((x) => x.group_id === id && x.teacher_id === t.id) ? "checked" : ""}> ${esc(t.name)}</label>`).join("")}</div></fieldset>`,
+    id ? `<button type="button" class="btn danger" data-admin="delete-group" data-id="${esc(id)}" ${n ? `title="Move or delete its ${n} students first"` : ""}>Delete group</button>` : "");
+}
+
 // ------------------------------------------------------------------ students
 function studentsPage() {
   const q = (C.S.prefs.admQ || "").toLowerCase(), g = C.S.prefs.admG || "";
@@ -367,8 +407,9 @@ function studentsPage() {
   <section class="card"><div class="toolbar">
     <input class="search" type="search" placeholder="Search name…" value="${esc(C.S.prefs.admQ || "")}" data-admin-pref="admQ">
     <select data-admin-pref="admG">${opt("", "All groups", !g)}${groups.map((x) => opt(x, "Group " + x, x === g)).join("")}</select></div>
-    <div class="table-wrap"><table class="tbl"><thead><tr><th>Group</th><th class="num">No.</th><th>Name</th><th>Status</th><th>Login</th><th></th></tr></thead><tbody>
-    ${list.map((s) => `<tr><td>${esc(s.group_code)}</td><td class="num">${s.no}</td><td><b>${esc(s.last_name)} ${esc(s.first_name)}</b><small class="muted block">${esc(s.middle_name || "")}</small></td>
+    ${bulkBar("students", [["bulk-move", "Move to group…"], ["bulk-status", "Change status…"], ["bulk-logins", "New passwords"], ["bulk-delete", "Delete…", "danger"]])}
+    <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("students", list.map((x) => x.id))}</th><th>Group</th><th class="num">No.</th><th>Name</th><th>Status</th><th>Login</th><th></th></tr></thead><tbody>
+    ${list.map((s) => `<tr class="${SEL.students.has(s.id) ? "selected" : ""}"><td class="chk">${selBox("students", s.id)}</td><td>${esc(s.group_code)}</td><td class="num">${s.no}</td><td><b>${esc(s.last_name)} ${esc(s.first_name)}</b><small class="muted block">${esc(s.middle_name || "")}</small></td>
       <td>${s.status === "Active" ? `<span class="chip flag-ok">Active</span>` : `<span class="chip flag-none">${esc(s.status)}</span>`}</td>
       <td>${login.get(s.id) ? `<code>${esc(login.get(s.id))}</code>` : `<span class="muted">none</span>`}</td>
       <td class="row-btns"><button class="btn sm" data-admin="edit-student" data-id="${esc(s.id)}">Edit</button>
@@ -396,11 +437,12 @@ const nextNo = (code) => Math.max(0, ...A.students.filter((s) => s.group_code ==
 function teachersPage() {
   const login = new Map(A.profiles.filter((p) => p.teacher_id).map((p) => [p.teacher_id, p.username]));
   return page("Teachers", `${A.teachers.length} teachers`, `<button class="btn primary" data-admin="edit-teacher" data-id="">+ Add teacher</button>`, `
-  <section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Groups</th><th>Attendance modules</th><th>Login</th><th></th></tr></thead><tbody>
+  <section class="card">${bulkBar("teachers", [["bulk-t-logins", "New passwords"], ["bulk-t-delete", "Delete…", "danger"]])}
+  <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("teachers", A.teachers.map((t) => t.id))}</th><th>Name</th><th>Groups</th><th>Attendance modules</th><th>Login</th><th></th></tr></thead><tbody>
   ${[...A.teachers].sort((a, b) => a.name.localeCompare(b.name)).map((t) => {
     const mods = A.moduleTeachers.filter((x) => x.teacher_id === t.id).map((x) => x.module_id);
     const grps = A.groupTeachers.filter((x) => x.teacher_id === t.id).map((x) => A.groups.find((g) => g.id === x.group_id)).filter(Boolean);
-    return `<tr><td><b>${esc(t.name)}</b></td><td>${esc(grps.map((g) => g.code || g.short).join(", "))}</td><td><small>${esc(mods.join(", ")) || "—"}</small></td>
+    return `<tr class="${SEL.teachers.has(t.id) ? "selected" : ""}"><td class="chk">${selBox("teachers", t.id)}</td><td><b>${esc(t.name)}</b></td><td>${esc(grps.map((g) => g.code || g.short).join(", "))}</td><td><small>${esc(mods.join(", ")) || "—"}</small></td>
       <td>${login.get(t.id) ? `<code>${esc(login.get(t.id))}</code>` : `<span class="muted">none</span>`}</td>
       <td class="row-btns"><button class="btn sm" data-admin="edit-teacher" data-id="${esc(t.id)}">Edit</button>
       ${login.get(t.id) ? `<button class="btn sm" data-admin="reset-pw" data-user="${esc(login.get(t.id))}">New password</button>` : `<button class="btn sm" data-admin="create-login" data-kind="teacher" data-id="${esc(t.id)}">Create login</button>`}</td></tr>`;
@@ -414,11 +456,11 @@ function teacherForm(id) {
   return form(id ? "Edit teacher" : "Add teacher", "save-teacher", `
     <input type="hidden" name="id" value="${esc(id || "")}">
     <label>Full name<input name="name" required value="${esc(t.name || "")}"></label>
-    ${id ? "" : `<label>Username<input name="username" pattern="[a-z0-9][a-z0-9._-]*" placeholder="e.g. a.karimova" required></label>`}
+    ${id ? "" : `<label>Username<input name="username" pattern="[a-z0-9][a-z0-9._\\-]*" placeholder="e.g. a.karimova" required></label>`}
     <label>Timetable IDs <small class="muted">(from the timetable file, comma separated)</small><input name="lecturer_ids" value="${esc((t.lecturer_ids || []).join(", "))}"></label>
     <fieldset><legend>Records attendance for</legend><div class="checks">${A.modules.map((m) => `<label><input type="checkbox" name="mod" value="${esc(m.id)}" ${mods.has(m.id) ? "checked" : ""}> ${esc(m.id)}</label>`).join("")}</div></fieldset>
     <fieldset><legend>Sees the timetable of</legend><div class="checks">${A.groups.map((g) => `<label><input type="checkbox" name="grp" value="${esc(g.id)}" ${grps.has(g.id) ? "checked" : ""}> ${esc(g.code || g.short + " " + g.name)}</label>`).join("")}</div></fieldset>`,
-    id ? `<button type="button" class="btn danger" data-admin="delete-teacher" data-id="${esc(id)}">Delete teacher</button>` : "");
+    id ? `<button type="button" class="btn danger" data-admin="delete-teacher" data-id="${esc(id)}">Delete teacher</button><button type="button" class="btn" data-admin="replace-teacher" data-id="${esc(id)}">Replace with another teacher…</button>` : "");
 }
 
 // ------------------------------------------------------------------ modules
@@ -454,9 +496,11 @@ function loginsPage() {
   <section class="card"><div class="toolbar"><input class="search" type="search" placeholder="Search…" value="${esc(C.S.prefs.admLQ || "")}" data-admin-pref="admLQ">
     <div class="row-btns"><button class="btn sm" data-admin="create-missing">Create logins for everyone missing one</button></div></div>
     <p class="muted small">Passwords are stored encrypted and can't be shown. "New password" sets a fresh one and shows it once.</p>
-    <div class="table-wrap"><table class="tbl"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th></th></tr></thead><tbody>
-    ${list.map((p) => `<tr><td><code>${esc(p.username)}</code></td><td>${esc(p.display_name || "")}</td><td>${esc(p.role)}</td>
+    ${bulkBar("logins", [["bulk-l-reset", "New passwords"], ["bulk-l-delete", "Remove logins…", "danger"]])}
+    <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("logins", list.map((p) => p.username))}</th><th>Username</th><th>Name</th><th>Role</th><th></th></tr></thead><tbody>
+    ${list.map((p) => `<tr class="${SEL.logins.has(p.username) ? "selected" : ""}"><td class="chk">${selBox("logins", p.username)}</td><td><code>${esc(p.username)}</code></td><td>${esc(p.display_name || "")}</td><td>${esc({ student: "Student", teacher: "Teacher", admin: "Administrator" }[p.role])}</td>
       <td class="row-btns"><button class="btn sm" data-admin="reset-pw" data-user="${esc(p.username)}">New password</button>
+      <button class="btn sm" data-admin="edit-login" data-user="${esc(p.username)}">Change…</button>
       <button class="btn sm ghost" data-admin="delete-login" data-user="${esc(p.username)}">Remove</button></td></tr>`).join("")}
     </tbody></table></div></section>`);
 }
@@ -518,6 +562,19 @@ function showPassword(user, pw) {
     <div class="row-btns end"><button class="btn primary" data-admin="close">Done</button></div></div>`);
 }
 
+
+const uStudent = (code, no) => `${String(code).toLowerCase()}-${String(no).padStart(2, "0")}`;
+function confirmDialog(title, body, action, label, extra = "") {
+  openDialog(`<form class="form" data-admin-form="${action}"><h3>${esc(title)}</h3>${body}${extra}
+    <div class="row-btns end"><span class="grow"></span><button type="button" class="btn ghost" data-admin="close">Keep everything</button><button class="btn danger" type="submit">${esc(label)}</button></div></form>`);
+}
+async function resetMany(users) {
+  const out = [];
+  for (const u of users) { const pw = newPassword(); await rpc("admin_set_password", { p_username: u, p_password: pw }); const p = A.profiles.find((x) => x.username === u); out.push([p?.role || "", u, pw, p?.display_name || ""]); }
+  downloadCsv(`ptu-passwords-${Date.now()}.csv`, [["Role", "Username", "Password", "Name"], ...out]);
+  C.toast(`${out.length} new password${out.length === 1 ? "" : "s"} set; the list has been downloaded`);
+}
+
 async function rpc(fn, args) { const { data, error } = await getClient().rpc(fn, args); if (error) throw new Error(error.message); return data; }
 async function q(p) { const { error } = await p; if (error) throw new Error(error.message); }
 async function logEdit(what) { await getClient().from("sync_log").insert({ kind: "admin-edit", summary: { what } }); }
@@ -528,6 +585,59 @@ async function onClick(e) {
   const sb = getClient();
   try {
     if (a === "close") return closeDialog();
+    if (a === "edit-group") return openDialog(groupForm(b.dataset.id));
+    if (a === "delete-group") {
+      const n = A.students.filter((x) => x.group_id === b.dataset.id).length;
+      if (n) return C.toast(`This group still has ${n} students. Move or delete them first (Students → select → Move to group).`, true);
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again to delete the group and its timetable"; return; }
+      await q(sb.from("modules").delete().eq("group_id", b.dataset.id));
+      await q(sb.from("groups").delete().eq("id", b.dataset.id));
+      await logEdit(`Deleted group ${b.dataset.id}`); closeDialog(); C.toast("Group deleted"); A = null; TT.clear(); return C.reload();
+    }
+    if (a === "sel-clear") { SEL[b.dataset.kind].clear(); return C.render(); }
+    if (a === "bulk-move") {
+      const gs = A.groups.filter((g) => g.code).sort((x, y) => x.code.localeCompare(y.code, undefined, { numeric: true }));
+      return openDialog(form(`Move ${SEL.students.size} student${SEL.students.size === 1 ? "" : "s"}`, "save-bulk-move", `
+        <label>New group<select name="group">${gs.map((g) => opt(g.id, `${g.code} · ${g.short} ${g.name}`, false)).join("")}</select></label>
+        <p class="muted small">They get the next free numbers in the new group, and their logins are renamed to match (for example 308-21). Attendance already recorded stays with them.</p>`));
+    }
+    if (a === "bulk-status") return openDialog(form(`Change status of ${SEL.students.size} student${SEL.students.size === 1 ? "" : "s"}`, "save-bulk-status", `
+        <label>New status<select name="status">${["Active", "Transferred out", "Withdrawn", "Suspended", "On leave"].map((x) => opt(x, x, false)).join("")}</select></label>
+        <p class="muted small">Only Active students count in attendance flags.</p>`));
+    if (a === "bulk-logins") {
+      b.disabled = true; const out = [];
+      for (const id of SEL.students) {
+        const st = A.students.find((x) => x.id === id); if (!st) continue;
+        const prof = A.profiles.find((p) => p.student_id === id); const pw = newPassword();
+        if (prof) await rpc("admin_set_password", { p_username: prof.username, p_password: pw });
+        else await rpc("admin_upsert_login", { p_username: uStudent(st.group_code, st.no), p_password: pw, p_role: "student", p_student: id, p_teacher: null, p_display: `${st.last_name} ${st.first_name}`, p_reset: true });
+        out.push(["student", prof?.username || uStudent(st.group_code, st.no), pw, `${st.last_name} ${st.first_name}`]);
+      }
+      downloadCsv(`ptu-passwords-${Date.now()}.csv`, [["Role", "Username", "Password", "Name"], ...out]);
+      C.toast(`${out.length} passwords set; the list has been downloaded`); A = null; return C.render();
+    }
+    if (a === "bulk-delete") return confirmDialog(`Delete ${SEL.students.size} student${SEL.students.size === 1 ? "" : "s"}?`,
+      `<p>Their logins and all their attendance marks are deleted too. This can't be undone.</p><p class="muted small">To keep their history, change their status to "Withdrawn" instead.</p>`, "do-bulk-delete", `Delete ${SEL.students.size}`);
+    if (a === "bulk-t-logins") { b.disabled = true; await resetMany([...SEL.teachers].map((id) => A.profiles.find((p) => p.teacher_id === id)?.username).filter(Boolean)); return; }
+    if (a === "bulk-t-delete") return confirmDialog(`Delete ${SEL.teachers.size} teacher${SEL.teachers.size === 1 ? "" : "s"}?`,
+      `<p>Their logins are removed and they disappear from their registers. Lessons keep their time and room. This can't be undone.</p><p class="muted small">To hand their classes to someone else first, use Edit → Replace with another teacher.</p>`, "do-bulk-t-delete", `Delete ${SEL.teachers.size}`);
+    if (a === "bulk-l-reset") { b.disabled = true; await resetMany([...SEL.logins]); return; }
+    if (a === "bulk-l-delete") return confirmDialog(`Remove ${SEL.logins.size} login${SEL.logins.size === 1 ? "" : "s"}?`,
+      `<p>These people can no longer sign in. Their students, teachers and attendance stay; you can create new logins for them later.</p>`, "do-bulk-l-delete", `Remove ${SEL.logins.size}`);
+    if (a === "replace-teacher") {
+      const t = A.teachers.find((x) => x.id === b.dataset.id);
+      return openDialog(form(`Replace ${t.name}`, "save-replace", `<input type="hidden" name="from" value="${esc(t.id)}">
+        <label>Give all of ${esc(t.name)}'s registers, groups and timetable lessons to<select name="to">${[...A.teachers].filter((x) => x.id !== t.id).sort((x, y) => x.name.localeCompare(y.name)).map((x) => opt(x.id, x.name, false)).join("")}</select></label>
+        <label class="check"><input type="checkbox" name="del"> Then delete ${esc(t.name)} and their login</label>`));
+    }
+    if (a === "edit-login") {
+      const p = A.profiles.find((x) => x.username === b.dataset.user);
+      return openDialog(form(`Change login ${p.username}`, "save-login", `<input type="hidden" name="old" value="${esc(p.username)}">
+        <label>Username<input name="username" required pattern="[a-z0-9][a-z0-9._\\-]*" value="${esc(p.username)}"></label>
+        <label>Role<select name="role">${[["student", "Student"], ["teacher", "Teacher"], ["admin", "Administrator"]].map(([v, l]) => opt(v, l, v === p.role)).join("")}</select></label>
+        <label>Teacher record <small class="muted">(for teachers and admins who also teach)</small><select name="teacher">${opt("", "— none —", !p.teacher_id)}${[...A.teachers].sort((x, y) => x.name.localeCompare(y.name)).map((t) => opt(t.id, t.name, t.id === p.teacher_id)).join("")}</select></label>
+        <label>Student record <small class="muted">(for students)</small><select name="student">${opt("", "— none —", !p.student_id)}${[...A.students].sort((x, y) => x.group_code.localeCompare(y.group_code, undefined, { numeric: true }) || x.no - y.no).map((st) => opt(st.id, `${st.group_code} · ${st.no}. ${st.last_name} ${st.first_name}`, st.id === p.student_id)).join("")}</select></label>`));
+    }
     if (a === "edit-student") return openDialog(studentForm(b.dataset.id));
     if (a === "edit-teacher") return openDialog(teacherForm(b.dataset.id));
     if (a === "edit-module") return openDialog(moduleForm(b.dataset.id));
@@ -543,7 +653,7 @@ async function onClick(e) {
     }
     if (a === "restore-lesson") { await q(sb.from("lessons").update({ hidden: false }).eq("id", b.dataset.id)); TT.clear(); C.toast("Restored"); return C.reload(); }
     if (a === "tt-week") { C.S.prefs.admTW = isoAdd(C.S.prefs.admTW, Number(b.dataset.delta)); return C.render(); }
-    if (a === "new-admin") return openDialog(form("Add administrator", "save-admin", `<label>Username<input name="username" required pattern="[a-z0-9][a-z0-9._-]*"></label><label>Name<input name="name" required></label>`));
+    if (a === "new-admin") return openDialog(form("Add administrator", "save-admin", `<label>Username<input name="username" required pattern="[a-z0-9][a-z0-9._\\-]*"></label><label>Name<input name="name" required></label>`));
     if (a === "reset-pw") { const pw = newPassword(); await rpc("admin_set_password", { p_username: b.dataset.user, p_password: pw }); return showPassword(b.dataset.user, pw); }
     if (a === "create-login") {
       const pw = newPassword();
@@ -645,6 +755,51 @@ async function onSubmit(e) {
       const pctv = (x) => Number(x) / 100;
       await q(sb.from("settings").update({ warn_ua: pctv(v.warn_ua), at_risk: pctv(v.at_risk), meeting: pctv(v.meeting), include_aa: !!v.include_aa, institution: v.institution, semester: v.semester, mapping }).eq("id", 1));
       await logEdit("Changed settings");
+
+    } else if (a === "save-group") {
+      const row = { short: v.short.trim(), name: v.name.trim(), programme: v.programme.trim(), code: v.code.trim() || null, calendar: v.calendar, color: v.color };
+      const id = v.id || "g_" + (row.code || row.short).toLowerCase().replace(/[^a-z0-9]+/g, "") + "_" + Date.now().toString(36);
+      if (v.id) await q(sb.from("groups").update(row).eq("id", id)); else await q(sb.from("groups").insert({ ...row, id }));
+      if (v.id && row.code) await q(sb.from("students").update({ group_code: row.code, programme: row.programme }).eq("group_id", id));
+      const gt = [...f.querySelectorAll("input[name=gt]:checked")].map((x) => x.value);
+      await q(sb.from("group_teachers").delete().eq("group_id", id));
+      if (gt.length) await q(sb.from("group_teachers").insert(gt.map((t) => ({ group_id: id, teacher_id: t }))));
+      await logEdit(`${v.id ? "Edited" : "Added"} group ${row.short} ${row.name}`); TT.clear();
+    } else if (a === "save-bulk-move") {
+      const g = A.groups.find((x) => x.id === v.group);
+      let no = Math.max(0, ...A.students.filter((x) => x.group_id === g.id).map((x) => x.no));
+      for (const id of SEL.students) {
+        const st = A.students.find((x) => x.id === id); if (!st || st.group_id === g.id) continue;
+        no += 1; const nid = `${g.code}|${no}`;
+        await q(sb.from("students").update({ id: nid, group_code: g.code, group_id: g.id, no, programme: g.programme }).eq("id", id));
+        const prof = A.profiles.find((p) => p.student_id === id);
+        if (prof && prof.username === uStudent(st.group_code, st.no) && !A.profiles.some((p) => p.username === uStudent(g.code, no))) await rpc("admin_rename_login", { p_old: prof.username, p_new: uStudent(g.code, no) });
+      }
+      await logEdit(`Moved ${SEL.students.size} students to group ${g.code}`); SEL.students.clear();
+    } else if (a === "save-bulk-status") {
+      const ids = [...SEL.students];
+      for (let i = 0; i < ids.length; i += 200) await q(sb.from("students").update({ status: v.status }).in("id", ids.slice(i, i + 200)));
+      await logEdit(`Set ${ids.length} students to ${v.status}`); SEL.students.clear();
+    } else if (a === "do-bulk-delete") {
+      for (const id of SEL.students) { const prof = A.profiles.find((p) => p.student_id === id); if (prof) await rpc("admin_delete_login", { p_username: prof.username }); }
+      const ids = [...SEL.students];
+      for (let i = 0; i < ids.length; i += 200) await q(sb.from("students").delete().in("id", ids.slice(i, i + 200)));
+      await logEdit(`Deleted ${ids.length} students`); SEL.students.clear();
+    } else if (a === "do-bulk-t-delete") {
+      for (const id of SEL.teachers) { const prof = A.profiles.find((p) => p.teacher_id === id); if (prof && prof.role === "teacher") await rpc("admin_delete_login", { p_username: prof.username }); }
+      const ids = [...SEL.teachers];
+      await q(sb.from("teachers").delete().in("id", ids));
+      await logEdit(`Deleted ${ids.length} teachers`); SEL.teachers.clear();
+    } else if (a === "do-bulk-l-delete") {
+      for (const u of SEL.logins) await rpc("admin_delete_login", { p_username: u });
+      await logEdit(`Removed ${SEL.logins.size} logins`); SEL.logins.clear();
+    } else if (a === "save-replace") {
+      const n = await rpc("admin_replace_teacher", { p_from: v.from, p_to: v.to, p_delete_old: !!v.del });
+      await logEdit(`Replaced ${v.from} with ${v.to} (${n} lessons)`); TT.clear();
+    } else if (a === "save-login") {
+      if (v.username !== v.old) await rpc("admin_rename_login", { p_old: v.old, p_new: v.username });
+      await rpc("admin_set_role", { p_username: v.username, p_role: v.role, p_student: v.student || null, p_teacher: v.teacher || null });
+      await logEdit(`Changed login ${v.old}`);
     } else if (a === "save-lesson") {
       await saveLesson(f, v);
     } else if (a === "save-subject") {
@@ -659,6 +814,8 @@ async function onSubmit(e) {
 
 function onChange(e) {
   const el = e.target;
+  if (el.dataset.sel) { SEL[el.dataset.sel][el.checked ? "add" : "delete"](el.value); return C.render(); }
+  if (el.dataset.selAll) { const ids = el.dataset.ids ? el.dataset.ids.split("\n") : []; ids.forEach((i) => SEL[el.dataset.selAll][el.checked ? "add" : "delete"](i)); return C.render(); }
   if (el.dataset.adminFile) return handleFile(el);
   if (el.dataset.admin === "marks-policy" && pendingPlan) {
     const p = pendingPlan; planImport(getClient(), p.ds, { marksPolicy: el.value }).then((np) => { pendingPlan = Object.assign(np, { fileName: p.fileName, kind: p.kind }); C.render(); });

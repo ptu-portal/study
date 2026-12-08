@@ -3,12 +3,14 @@
 A mobile-friendly website for Pharmaceutical Technical University.
 
 - **Students** sign in and see only **their own group's timetable** and **their own attendance**: totals and flags per module, every single lesson (date, time, teacher, room, present / authorised / unauthorised / not recorded / upcoming), and a month-by-month breakdown.
-- **Teachers** see **their own teaching timetable**, the timetables of the **groups they teach** and the attendance of **their students**, and **take attendance live** on a phone (P / AA / UA, "mark everyone present", cancel a lesson). Changes save instantly.
+- **Teachers** see **their own teaching timetable**, only the **groups they teach** and the attendance of **their students**, and **take attendance live** on a phone (P / AA / UA, "mark everyone present", cancel a lesson). Covering another class? **Attendance → Add a group** lets them pick that subject and take its attendance; they can remove it again later.
 - **Academic Administration** has an **Admin panel** that sees and controls everything:
   - upload the attendance tracker (.xlsx) or a new timetable (.xlsx export or timetable builder .json), preview what changes, then apply;
   - edit the timetable directly (move, change, add or delete one lesson or a whole weekly series; add subjects and colours);
-  - add, edit and remove students, teachers and modules, and choose which teacher records which module;
-  - create logins, reset passwords, add more administrators;
+  - add, edit and remove groups, students, teachers and modules, and choose which teacher records which module;
+  - select many students, teachers or logins at once to move them to another group, change status, set new passwords or delete them;
+  - replace a teacher with another (all their registers, groups and lessons move across);
+  - create logins, rename them, change a login's role (e.g. make a teacher an administrator), add more administrators;
   - change the warning / at-risk / meeting thresholds and the Excel ↔ timetable mapping;
   - download the whole attendance register as Excel; see an activity log of every import, sync and change.
 - **Two-way OneDrive sync**: every 15 minutes, marks entered on the website are written into the Excel tracker on OneDrive, and changes typed in Excel come back to the website. A new timetable file saved on OneDrive updates the website too.
@@ -40,6 +42,8 @@ The repository can be public safely: it contains **no personal data and no passw
 4. **Project Settings → Data API → Exposed schemas**: add `portal`, save.
 5. **Authentication → Sign In / Providers → Email**: turn **off** "Allow new users to sign up" and "Confirm email". (Logins are created only from the Admin panel.)
 6. **Project Settings → API keys**: note the **Project URL**, the **anon / publishable** key (safe to publish) and the **service_role / secret** key (secret, only for the OneDrive sync).
+
+Already set up before 8 Dec 2026? Also run `supabase/migrations/002_teacher_groups_and_admin_tools.sql` once in the SQL Editor (it contains an important security fix and the new teacher/admin features). `schema.sql` already includes it for new projects.
 
 ### 2. Website (GitHub Pages)
 
@@ -87,9 +91,13 @@ They follow the tracker's Settings sheet and can be changed in **Admin → Setti
 
 Every change to a mark is kept in an audit table (`portal.marks_log`: who, when, old → new), visible under **Admin → Activity**.
 
+## Design
+
+The interface follows Anthropic's frontend-design, UX-copy and accessibility-review guidelines: one highly legible typeface (Atkinson Hyperlegible Next, designed for low-vision readers; bundled, OFL licence), 44px touch targets, visible keyboard focus, sentence-case labels, plain wording ("On track", "Meeting needed"), reduced motion respected, light and dark mode. Every home screen opens with the one thing people need most: the lesson happening now or next, with the room in large type.
+
 ## Testing
 
-`tests/fake_supabase.py` is a local stand-in for Supabase that runs every request against a local Postgres as the signed-in user, so the real security policies are exercised; `tests/fake_graph.py` stands in for Microsoft Graph. They were used to test: students only see their own rows, teachers can only write marks for their modules, anonymous visitors see nothing; taking attendance, uploads and imports, timetable edits, password resets and the Excel export in the browser; and the two-way sync (website mark → Excel cell, Excel edit → website, clears both ways).
+`tests/fake_supabase.py` is a local stand-in for Supabase that runs every request against a local Postgres as the signed-in user, so the real security policies are exercised; `tests/fake_graph.py` stands in for Microsoft Graph. `tests/rls_test.py` checks the security rules directly (students only see their own data and can't write marks, teachers only their subjects, anonymous visitors nothing). They were used to test: students only see their own rows, teachers can only write marks for their modules, anonymous visitors see nothing; taking attendance, uploads and imports, timetable edits, password resets and the Excel export in the browser; and the two-way sync (website mark → Excel cell, Excel edit → website, clears both ways).
 
 ## Static mode (no database)
 
