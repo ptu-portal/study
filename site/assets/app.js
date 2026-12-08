@@ -3,7 +3,7 @@
 // bundle (site/data/u/<hash>.json) that only that account's password can decrypt.
 
 import { adminView, bindAdmin, invalidateAdmin } from "./admin.js";
-import { teacherAllModules, teacherAddModule, teacherRemoveModule } from "./live.js";
+import { teacherAllModules, teacherAddModule, teacherRemoveModule, moveOptions, moveLesson, undoMove } from "./live.js";
 import { initLive, liveLogin, liveHasSession, liveLogout, loadLive, loadModuleMarks, saveSession, changePassword, CHAR_TO_CODE } from "./live.js";
 
 const STORE_KEY = "ptu.session.v1";
@@ -119,11 +119,12 @@ function buildIndex(b) {
   const lect = tt.lecturers || {};
   const sessions = [];
   for (const [gid, g] of Object.entries(tt.groups)) {
-    for (const [d, s, e, m, t, l, r, wt, wl] of g.sessions) {
-      sessions.push({ gid, d, s, e, m, t, l, r, wt, wl, mod: tt.modules[m] || { name: m, short: m } });
+    for (const [d, s, e, m, t, l, r, wt, wl, id, mv] of g.sessions) {
+      sessions.push({ gid, d, s, e, m, t, l, r, wt, wl, id, mv, mod: tt.modules[m] || { name: m, short: m } });
     }
   }
   sessions.sort((a, b2) => (a.d < b2.d ? -1 : a.d > b2.d ? 1 : a.s - b2.s));
+  sessions.forEach((x, i) => { x.k = i; });
   const myIds = new Set(b.user.lecturerIds || []);
   const mine = b.role === "teacher" ? sessions.filter((s) => s.l.some((x) => myIds.has(x))) : null;
 
@@ -313,8 +314,9 @@ function lessonCard(s, { showGroup = false, compact = false, now = false } = {})
     <div class="l-body">
       <h4>${esc(m.name)} ${sessionBadge(s)}</h4>
       <p><span class="tag type">${esc(s.t || "")}</span>${showGroup ? `<span class="tag grp">${esc(S.idx.groupName(s.gid))}</span>` : ""}${now ? `<span class="tag live">Now</span>` : ""}</p>
-      <p class="meta">${icon("pin")}<span>Room ${esc(s.r || "—")}</span><span class="dot">•</span><span>${esc(S.idx.lectNames(s.l))}</span></p>
-      ${s.d <= todayISO() ? takeLinkFor(s) : ""}
+      <dl class="l-facts"><div><dt>Room</dt><dd>${esc(s.r || "—")}</dd></div><div><dt>Teacher</dt><dd>${esc(S.idx.lectNames(s.l))}</dd></div></dl>
+      ${s.mv ? `<p class="moved-note">${icon("alert")}<span>Moved from ${esc(movedFromText(s))}${s.mv.note ? `: ${esc(s.mv.note)}` : ""}</span></p>` : ""}
+      <div class="l-actions">${s.d <= todayISO() ? takeLinkFor(s) : ""}${canMove(s) ? `<button class="btn sm ghost" data-action="lesson" data-k="${s.k}">Move lesson</button>` : ""}</div>
     </div></article>`;
 }
 
@@ -335,7 +337,7 @@ function weekView(sessions, { title = "Timetable", sub = "", showGroup = false, 
   const t = todayISO();
   const startMin = Math.min(540, ...wk.map((s) => Math.floor(s.s / 60) * 60));
   const endMin = Math.max(1050, ...wk.map((s) => Math.ceil(s.e / 60) * 60));
-  const PX = 1.45;
+  const PX = 1.9;
   const hours = []; for (let m = startMin; m <= endMin; m += 60) hours.push(m);
   const nm = nowMin();
 
@@ -364,9 +366,9 @@ function weekView(sessions, { title = "Timetable", sub = "", showGroup = false, 
             const m = s.mod; const w = 100 / s._lanes;
             const style = `top:${(s.s - startMin) * PX}px;height:${Math.max(22, (s.e - s.s) * PX - 3)}px;left:calc(${s._lane * w}% + 2px);width:calc(${w}% - 4px);--tint:${m.tint};--ink:${m.ink};--edge:${m.edge}`;
             const tip = `${m.name} · ${s.t} · ${fmtMin(s.s)}–${fmtMin(s.e)} · Room ${s.r || "—"} · ${S.idx.lectNames(s.l)}${showGroup ? " · " + S.idx.groupName(s.gid) : ""}`;
-            return `<div class="blk" style="${esc(style)}" title="${esc(tip)}"><b>${esc(m.short || m.name)}</b>
-              <span>${fmtMin(s.s)}–${fmtMin(s.e)} · ${esc(s.t || "")}</span><span>${icon("pin")}${esc(s.r || "—")}${showGroup ? " · " + esc(S.idx.groupName(s.gid)) : ""}</span>
-              ${(s.e - s.s) * PX >= 84 ? `<span class="who">${esc(S.idx.lectNames(s.l))}</span>` : ""}${s.wt && s.wt !== "Teaching" ? `<em>${esc(s.wt)}</em>` : ""}</div>`;
+            return `<button type="button" class="blk ${s.mv ? "moved" : ""}" style="${esc(style)}" title="${esc(tip)}" data-action="lesson" data-k="${s.k}"><b>${esc(m.short || m.name)}</b>
+              <span>${fmtMin(s.s)}–${fmtMin(s.e)}${s.t ? ", " + esc(s.t.toLowerCase()) : ""}</span><span class="rm">${icon("pin")}${esc(s.r || "—")}${showGroup ? ", " + esc(S.idx.groupName(s.gid)) : ""}</span>
+              <span class="who">${esc(S.idx.lectNames(s.l))}</span>${s.mv ? `<em class="mv">Moved</em>` : s.wt && s.wt !== "Teaching" ? `<em>${esc(s.wt)}</em>` : ""}</button>`;
           }).join("")}
         </div>`;
       }).join("")}
@@ -454,6 +456,92 @@ function policyNote() {
 }
 
 // ------------------------------------------------------------------ student views
+// ------------------------------------------------------------------ moving a lesson (teachers of that lesson, admins)
+const movedFromText = (s) => { const f = s.mv.from; return `${fmtDate(f.date, { weekday: true })} ${fmtMin(f.start_min)}, room ${f.room || "—"}`; };
+function canMove(s) {
+  if (!S.live || !s.id || s.d < todayISO()) return false;
+  if (S.b.role === "admin") return true;
+  return S.b.role === "teacher" && s.l.some((x) => (S.b.user.lecturerIds || []).includes(x));
+}
+let MV = null; // { s, date, opts, start, room }
+function lessonDialog() {
+  let d = document.getElementById("ldlg");
+  if (!d) {
+    d = document.createElement("dialog"); d.id = "ldlg"; d.className = "dlg"; document.body.appendChild(d);
+    d.addEventListener("click", onLessonDlg); d.addEventListener("change", onLessonDlg);
+  }
+  return d;
+}
+function openLesson(k) {
+  const s = S.idx.sessions[k]; if (!s) return;
+  MV = { s, date: s.d, opts: null, start: null, room: null };
+  const d = lessonDialog(); d.innerHTML = lessonDetailHtml(s); d.showModal();
+}
+function lessonDetailHtml(s) {
+  const m = s.mod;
+  return `<div class="form lesson-detail" style="${esc(`--tint:${m.tint || "#e6f0ec"};--edge:${m.edge || "#145a47"}`)}">
+    <div class="ld-head"><h3>${esc(m.name)}</h3><button class="icon-btn" data-ld="close" aria-label="Close">✕</button></div>
+    <dl class="ld-facts">
+      <div><dt>When</dt><dd>${esc(fmtDate(s.d, { weekday: true, year: true }))}, ${fmtMin(s.s)}–${fmtMin(s.e)}</dd></div>
+      <div><dt>Room</dt><dd>${esc(s.r || "—")}</dd></div>
+      <div><dt>Teacher</dt><dd>${esc(S.idx.lectNames(s.l))}</dd></div>
+      <div><dt>Type</dt><dd>${esc(s.t || "—")}</dd></div>
+      <div><dt>Group</dt><dd>${esc(S.idx.groupName(s.gid))}</dd></div>
+      ${s.wl ? `<div><dt>Week</dt><dd>${esc(s.wl)}</dd></div>` : ""}
+    </dl>
+    ${s.mv ? `<p class="moved-note">${icon("alert")}<span>Moved from ${esc(movedFromText(s))} by ${esc(s.mv.by || "staff")}${s.mv.note ? `: ${esc(s.mv.note)}` : ""}</span></p>` : ""}
+    <div class="row-btns">${s.d <= todayISO() ? takeLinkFor(s) : ""}
+      ${canMove(s) ? `<button class="btn primary" data-ld="start-move">Move this lesson</button>` : ""}
+      ${canMove(s) && s.mv ? `<button class="btn" data-ld="undo">Put it back</button>` : ""}</div></div>`;
+}
+function moveHtml() {
+  const { s, date, opts, start, room } = MV;
+  const dur = s.e - s.s;
+  const byStart = new Map();
+  for (const o of opts || []) { if (!byStart.has(o.start_min)) byStart.set(o.start_min, []); byStart.get(o.start_min).push(o); }
+  const rooms = start != null ? byStart.get(start) || [] : [];
+  return `<form class="form move-form" data-ld-form="move"><div class="ld-head"><h3>Move ${esc(s.mod.name)}</h3><button type="button" class="icon-btn" data-ld="close" aria-label="Close">✕</button></div>
+    <p class="muted">Now: ${esc(fmtDate(s.d, { weekday: true }))}, ${fmtMin(s.s)}–${fmtMin(s.e)}, room ${esc(s.r || "—")}. Only times when the group, the teacher and a room are all free are shown.</p>
+    <label>Day<input type="date" name="date" value="${esc(date)}" min="${todayISO()}" data-ld="date"></label>
+    <fieldset><legend>1. New start time <small class="muted">(${dur} min lesson)</small></legend>
+      ${opts == null ? `<div class="boot inline sm"><div class="spinner"></div><span>Finding free times…</span></div>`
+        : byStart.size ? `<div class="slot-grid">${[...byStart.keys()].map((m) => `<button type="button" class="slot ${m === start ? "on" : ""}" data-ld="start" data-m="${m}">${fmtMin(m)}<small>${byStart.get(m).length} room${byStart.get(m).length === 1 ? "" : "s"}</small></button>`).join("")}</div>`
+        : `<p class="muted">No free time that day. Try another day.</p>`}</fieldset>
+    ${start != null ? `<fieldset><legend>2. Room at ${fmtMin(start)}–${fmtMin(start + dur)}</legend><div class="slot-grid rooms">${rooms.map((o) => `<button type="button" class="slot ${o.room === room ? "on" : ""}" data-ld="room" data-r="${esc(o.room)}">${esc(o.room)}${o.same_room ? "<small>same room</small>" : ""}</button>`).join("")}</div></fieldset>` : ""}
+    <label>Message for students <small class="muted">(optional)</small><input name="note" maxlength="140" placeholder="e.g. Moved because of the exam in room 401"></label>
+    <div class="row-btns end"><button type="button" class="btn ghost" data-ld="back">Back</button><button class="btn primary" type="submit" ${room ? "" : "disabled"}>${room ? `Move to ${esc(fmtDate(date, { weekday: true }))} ${fmtMin(start)}, ${esc(room)}` : "Pick a time and room"}</button></div></form>`;
+}
+async function loadOpts() {
+  const d = lessonDialog(); const want = MV.date;
+  MV.opts = null; MV.start = null; MV.room = null; d.innerHTML = moveHtml();
+  try { const o = await moveOptions(MV.s.id, want); if (MV.date === want) { MV.opts = o; d.innerHTML = moveHtml(); } }
+  catch (x) { toast(x.message, true); d.close(); }
+}
+async function onLessonDlg(e) {
+  const d = lessonDialog();
+  if (e.type === "change" && e.target.dataset.ld === "date") { MV.date = e.target.value; return loadOpts(); }
+  const b = e.target.closest("[data-ld]"); if (!b || e.type !== "click") return;
+  const act = b.dataset.ld;
+  if (act === "close") return d.close();
+  if (act === "back") { d.innerHTML = lessonDetailHtml(MV.s); return; }
+  if (act === "start-move") return loadOpts();
+  if (act === "start") { MV.start = Number(b.dataset.m); MV.room = null; const n = d.querySelector("[name=note]")?.value; d.innerHTML = moveHtml(); if (n) d.querySelector("[name=note]").value = n; return; }
+  if (act === "room") { MV.room = b.dataset.r; const n = d.querySelector("[name=note]")?.value; d.innerHTML = moveHtml(); if (n) d.querySelector("[name=note]").value = n; return; }
+  if (act === "undo") {
+    b.disabled = true;
+    try { await undoMove(MV.s.id); d.close(); await reloadLive(); toast("Lesson put back"); } catch (x) { toast(x.message, true); b.disabled = false; }
+  }
+}
+document.addEventListener("submit", async (e) => {
+  if (e.target.dataset.ldForm !== "move") return;
+  e.preventDefault();
+  const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true; btn.textContent = "Moving…";
+  try {
+    await moveLesson(MV.s.id, MV.date, MV.start, MV.room, e.target.note.value);
+    lessonDialog().close(); await reloadLive(); toast("Lesson moved. Students will see the change.");
+  } catch (x) { toast(x.message, true); btn.disabled = false; btn.textContent = "Try again"; }
+});
+
 // the one big thing on a home screen: the lesson happening now, or the next one
 function nextTicket(list) {
   const t = todayISO(), nm = nowMin();
@@ -466,8 +554,18 @@ function nextTicket(list) {
     <div class="tk-main"><p class="tk-when">${esc(when)}</p><h2>${esc(m.name)}</h2>
       <p class="tk-time">${fmtMin(nxt.s)}–${fmtMin(nxt.e)}${nxt.t ? `, ${esc(nxt.t.toLowerCase())}` : ""}</p>
       <p class="tk-who">${esc(S.idx.lectNames(nxt.l))}${S.b.role !== "student" ? `, ${esc(S.idx.groupName(nxt.gid))}` : ""}</p>
+      ${nxt.mv ? `<p class="moved-note">${icon("alert")}<span>Moved from ${esc(movedFromText(nxt))}${nxt.mv.note ? `: ${esc(nxt.mv.note)}` : ""}</span></p>` : ""}
       ${S.b.role !== "student" && nxt.d <= t ? takeLinkFor(nxt) : ""}</div>
     <div class="tk-room"><small>Room</small><strong>${esc(nxt.r || "—")}</strong></div></section>`;
+}
+function changesCard(list) {
+  const t = todayISO();
+  const ch = list.filter((s) => s.mv && s.d >= t).slice(0, 8);
+  if (!ch.length) return "";
+  return `<section class="card changes"><div class="card-h"><h3>Timetable changes</h3></div><ul class="change-list">${ch.map((s) =>
+    `<li><button class="link-row" data-action="lesson" data-k="${s.k}"><b>${esc(s.mod.name)}</b>
+      <span>Now <b>${esc(fmtDate(s.d, { weekday: true }))} ${fmtMin(s.s)}, room ${esc(s.r || "—")}</b></span>
+      <small class="muted">Was ${esc(movedFromText(s))}${s.mv.note ? `. ${esc(s.mv.note)}` : ""}</small></button></li>`).join("")}</ul></section>`;
 }
 const fmtIn = (m) => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim();
 
@@ -484,7 +582,7 @@ function studentHome() {
     .sort((a, c) => FLAG_ORDER[a.me.stats.flag] - FLAG_ORDER[c.me.stats.flag]);
   const hello = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
   const wi = weekInfo(mondayOf(t), calendarKeyFor([u.timetableGroup]));
-  return header(`${hello}, ${esc(u.first)}`, `${esc(fmtDate(t, { weekday: true, year: true }))}${wi.label ? ", " + esc(wi.label) : ""}. Group ${esc(u.group)}`) + nextTicket(all) + `
+  return header(`${hello}, ${esc(u.first)}`, `${esc(fmtDate(t, { weekday: true, year: true }))}${wi.label ? ", " + esc(wi.label) : ""}. Group ${esc(u.group)}`) + nextTicket(all) + changesCard(all) + `
   <div class="grid-2">
     <section class="card"><div class="card-h"><h3>${todays.length ? "Today's classes" : next ? `Next classes · ${esc(fmtDate(next.d, { weekday: true }))}` : "Classes"}</h3><a href="#/timetable" class="link">Full timetable</a></div>
       ${(todays.length ? todays : nextDay).map((s) => lessonCard(s, { now: s.d === t && nm >= s.s && nm < s.e })).join("") || `<div class="empty">${icon("calendar")}<p>No upcoming classes in the timetable.</p></div>`}
@@ -640,7 +738,7 @@ function staffHome() {
   const activeStudents = [...S.idx.students.values()].filter((s) => s.status === "Active").length;
   const hello = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
   const wi = weekInfo(mondayOf(t), "Semester");
-  return header(`${hello}${isAdmin ? "" : ", " + esc(b.user.name.split(" ")[0])}`, `${esc(fmtDate(t, { weekday: true, year: true }))}${wi.label ? ", " + esc(wi.label) : ""}`) + (isAdmin ? "" : nextTicket(source)) + `
+  return header(`${hello}${isAdmin ? "" : ", " + esc(b.user.name.split(" ")[0])}`, `${esc(fmtDate(t, { weekday: true, year: true }))}${wi.label ? ", " + esc(wi.label) : ""}`) + (isAdmin ? "" : nextTicket(source) + changesCard(source)) + `
   <div class="kpis">
     <a class="kpi" href="#/groups"><small>Groups</small><strong>${Object.keys(b.timetable.groups).length}</strong></a>
     <a class="kpi" href="#/groups"><small>Students</small><strong>${activeStudents}</strong></a>
@@ -1018,6 +1116,7 @@ app.addEventListener("click", (e) => {
     if (act === "week-today") { const t = todayISO(); S.week = mondayOf(t); S.day = Math.min(dow(t), 5); return render(); }
     if (act === "day") { S.day = Number(a.dataset.day); return render(); }
     if (act === "mod-filter") { S.prefs.modFilter = a.dataset.flag; savePrefs(); return render(); }
+    if (act === "lesson") { e.preventDefault(); return openLesson(Number(a.dataset.k)); }
     if (act === "add-group") { e.preventDefault(); return openAddGroup(); }
     if (act === "remove-module") {
       e.preventDefault();

@@ -56,5 +56,17 @@ with psycopg.connect(dsn) as conn:
         check("anonymous sees nothing", True)
     check("service role is admin", q("select portal.is_admin()", role="service_role")[0][0] is True)
 
+    with conn.cursor() as c:
+        c.execute("select id, date from portal.lessons where not hidden and not (lecturer_ids && (select lecturer_ids from portal.teachers where id = %s)) limit 1", (tea_id,))
+        other_lesson, other_date = c.fetchone()
+        c.execute("select id, date from portal.lessons where not hidden and lecturer_ids && (select lecturer_ids from portal.teachers where id = %s) limit 1", (tea_id,))
+        own_lesson, own_date = c.fetchone()
+    for who, uid in (("student", stu), ("teacher (not their lesson)", tea)):
+        try:
+            q("select * from portal.lesson_move_options(%s, %s)", (other_lesson, other_date), uid=uid); check(f"{who} cannot move a lesson", False)
+        except psycopg.Error:
+            check(f"{who} cannot move a lesson", True)
+    check("teacher gets free slots for their own lesson", len(q("select * from portal.lesson_move_options(%s, %s)", (own_lesson, own_date), uid=tea)) > 0)
+
 print(f"\n{'ALL PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

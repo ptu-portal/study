@@ -530,3 +530,101 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .tbl tr.selected > td, .tbl tr.selected > td.row-btns { background: var(--brand-soft); }
 td.row-btns { display: table-cell; white-space: nowrap; text-align: right; }
 td.row-btns > * + * { margin-left: 8px; }
+
+/* =====================================================================================
+   Design v4 — "dispensary"
+   Plan (frontend-design skill, two passes):
+   · Colour: pharmacy green #145A47 (identity, nav rail), deep green #0B3A2E (rail ground),
+     ward grey #EEF1EF (page), white panels, vial amber #C98A12 (focus, attention), Rx red #B3261E.
+   · Type: Atkinson Hyperlegible Next only; titles 700, data in tabular figures; labels in
+     sentence case placed above values, like a dispensing label.
+   · Layout: a dark green navigation rail gives the portal its identity; each page opens
+     with a title band; content sits in quiet white panels with no shadows. Lessons read as
+     labelled facts (Room, Teacher) instead of icon strings.
+   · Review against generic defaults: dropped the soft-shadow card kit, the gradient login,
+     the all-caps table headers and the "A · B · C" meta strings.
+   ===================================================================================== */
+@media (min-width: 900px) {
+  .layout { grid-template-columns: 260px 1fr; }
+  .sidebar { background: #0b3a2e; border-right: 0; color: #e4f1ec; }
+  .sidebar .brand strong { color: #fff; } .sidebar .brand small { color: #9fc8b9; }
+  .sidebar .brand .logo { color: #1d7a60; }
+  .side-nav a { color: #cfe5dc; }
+  .side-nav a:hover { background: rgba(255,255,255,.08); color: #fff; }
+  .side-nav a.active { background: #fff; color: #0b3a2e; }
+  .side-user { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.1); }
+  .side-user strong { color: #fff; } .side-user small { color: #9fc8b9; }
+  .side-user .icon-btn { background: transparent; border-color: rgba(255,255,255,.25); color: #fff; }
+  .side-user .avatar { background: #1d7a60; color: #fff; }
+  .main { padding: 0 36px 40px; }
+  .page-head { margin: 0 -36px 22px; padding: 30px 36px 22px; background: var(--surface); border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 899px) {
+  .main { padding: 0 14px 100px; }
+  .page-head { margin: 0 -14px 16px; padding: 18px 16px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .page-head h1 { font-size: 1.45rem; }
+}
+.page-head .sub { color: var(--muted); }
+.card { border: 1px solid var(--line); }
+a.card:hover { transform: none; border-color: var(--brand); }
+.card-h h3 { font-size: 1.1rem; }
+
+/* lessons as dispensing labels */
+.lesson { border-radius: 10px; padding: 14px; gap: 16px; background: var(--surface); border: 1px solid var(--line); border-left: 6px solid var(--edge); }
+.lesson .l-time { font-size: 1.15rem; min-width: 60px; }
+.lesson .l-time small { font-size: .9rem; }
+.lesson h4 { font-size: 1.05rem; }
+.l-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 6px 0 0; }
+.l-facts div { display: grid; }
+.l-facts dt { font-size: .78rem; color: var(--muted); }
+.l-facts dd { margin: 0; font-weight: 600; }
+.l-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.l-actions:empty { display: none; }
+.moved-note { display: flex; gap: 6px; align-items: flex-start; margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; background: #fff4dc; color: #6b4600; font-size: .9rem; font-weight: 600; }
+.moved-note .ic { width: 16px; height: 16px; margin-top: 2px; }
+@media (prefers-color-scheme: dark) { .moved-note { background: #3a2c0b; color: #f2c25a; } }
+
+/* week grid: every block shows time, room and teacher, and opens full details */
+.blk { font: inherit; font-size: .78rem; text-align: left; cursor: pointer; border: 0; border-left: 4px solid var(--edge); box-shadow: none; padding: 6px 8px; gap: 2px; }
+.blk:hover, .blk:focus-visible { box-shadow: 0 0 0 2px var(--edge); }
+.blk b { font-size: .85rem; white-space: normal; line-height: 1.2; }
+.blk .rm { font-weight: 700; opacity: 1; }
+.blk .who { opacity: .85; }
+.blk.moved { outline: 2px dashed #c98a12; outline-offset: -2px; }
+.blk em.mv { color: #8a5a00; }
+
+/* lesson details & move dialog */
+.ld-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.lesson-detail { border-top: 8px solid var(--edge); border-radius: var(--radius); }
+.ld-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin: 4px 0; }
+.ld-facts dt { font-size: .82rem; color: var(--muted); }
+.ld-facts dd { margin: 0; font-weight: 700; font-size: 1.05rem; }
+.slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.slot-grid.rooms { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.slot { min-height: 52px; border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 10px; font: inherit; font-weight: 700; cursor: pointer; display: grid; place-content: center; text-align: center; padding: 6px; }
+.slot small { font-weight: 400; color: var(--muted); font-size: .75rem; }
+.slot:hover { border-color: var(--brand); }
+.slot.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.slot.on small { color: #d6efe6; }
+.move-form fieldset { gap: 10px; }
+
+/* timetable changes on home */
+.changes { border-left: 6px solid #c98a12; }
+.change-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.link-row { all: unset; display: grid; gap: 2px; width: 100%; padding: 10px 4px; border-bottom: 1px solid var(--line-2); cursor: pointer; box-sizing: border-box; }
+.link-row:hover b:first-child { color: var(--brand); }
+.link-row:focus-visible { outline: 3px solid var(--accent); }
+
+/* mobile tab bar: clearer active state */
+.tabbar { background: var(--surface); }
+.tabbar a.active { color: #fff; }
+.tabbar a.active .ic { background: var(--brand); color: #fff; border-radius: 999px; width: 52px; height: 30px; padding: 4px 14px; box-sizing: border-box; }
+.tabbar a.active span { color: var(--brand); }
+@media (max-width: 520px) {
+  .ticket { grid-template-columns: 1fr; }
+  .ticket .tk-room { display: flex; justify-content: space-between; align-items: baseline; text-align: left; min-width: 0; padding: 10px 20px; border-left: 0; border-top: 2px dashed color-mix(in srgb, var(--surface) 70%, transparent); }
+  .ticket .tk-room strong { max-width: none; font-size: 1.5rem; }
+}
+.ticket .moved-note { margin-top: 6px; }
+.grid-2 > *, .kpis > *, .card, .lesson, .l-body { min-width: 0; }
+.main { overflow-x: clip; }

@@ -13,6 +13,8 @@ A mobile-friendly website for Pharmaceutical Technical University.
   - create logins, rename them, change a login's role (e.g. make a teacher an administrator), add more administrators;
   - change the warning / at-risk / meeting thresholds and the Excel ↔ timetable mapping;
   - download the whole attendance register as Excel; see an activity log of every import, sync and change.
+- **Every lesson shows its time, room and teacher**, for everyone; tap a lesson for full details.
+- **Moving a lesson**: the lesson's teacher or an administrator taps **Move lesson**, picks a day (the same day or another), then one of the start times when the group, the teacher and a room are all free, then a free room (the same room is offered first). Students see the change on their home screen ("Timetable changes") and on the lesson itself, with an optional message. **Put it back** undoes the move.
 - **Two-way OneDrive sync**: every 15 minutes, marks entered on the website are written into the Excel tracker on OneDrive, and changes typed in Excel come back to the website. A new timetable file saved on OneDrive updates the website too.
 - Everyone can change their own password.
 
@@ -43,7 +45,7 @@ The repository can be public safely: it contains **no personal data and no passw
 5. **Authentication → Sign In / Providers → Email**: turn **off** "Allow new users to sign up" and "Confirm email". (Logins are created only from the Admin panel.)
 6. **Project Settings → API keys**: note the **Project URL**, the **anon / publishable** key (safe to publish) and the **service_role / secret** key (secret, only for the OneDrive sync).
 
-Already set up before 8 Dec 2026? Also run `supabase/migrations/002_teacher_groups_and_admin_tools.sql` once in the SQL Editor (it contains an important security fix and the new teacher/admin features). `schema.sql` already includes it for new projects.
+Already set up before these updates? Run each file in `supabase/migrations/` once, in order, in the SQL Editor: `002_…` (important security fix, teacher "Add a group", admin tools) and `003_move_lessons.sql` (moving lessons). `schema.sql` already includes them for new projects.
 
 ### 2. Website (GitHub Pages)
 
@@ -92,6 +94,8 @@ They follow the tracker's Settings sheet and can be changed in **Admin → Setti
 Every change to a mark is kept in an audit table (`portal.marks_log`: who, when, old → new), visible under **Admin → Activity**.
 
 ## Design
+
+Design skills are installed in `.claude/skills/` (Anthropic's frontend-design, accessibility-review, ux-copy, design-critique and design-system, Apache 2.0), so every Claude Code session on this repository uses them.
 
 The interface follows Anthropic's frontend-design, UX-copy and accessibility-review guidelines: one highly legible typeface (Atkinson Hyperlegible Next, designed for low-vision readers; bundled, OFL licence), 44px touch targets, visible keyboard focus, sentence-case labels, plain wording ("On track", "Meeting needed"), reduced motion respected, light and dark mode. Every home screen opens with the one thing people need most: the lesson happening now or next, with the room in large type.
 

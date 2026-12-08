@@ -12,6 +12,9 @@ export async function teacherAllModules() {
   const { data, error } = await sb.rpc("teacher_all_modules"); if (error) throw error; return data;
 }
 export async function teacherAddModule(id) { const { error } = await sb.rpc("teacher_add_module", { p_module: id }); if (error) throw error; }
+export async function moveOptions(id, date) { const { data, error } = await sb.rpc("lesson_move_options", { p_lesson: id, p_date: date }); if (error) throw error; return data; }
+export async function moveLesson(id, date, start, room, note) { const { error } = await sb.rpc("move_lesson", { p_lesson: id, p_date: date, p_start: start, p_room: room, p_note: note || null }); if (error) throw error; }
+export async function undoMove(id) { const { error } = await sb.rpc("undo_move_lesson", { p_lesson: id }); if (error) throw error; }
 export async function teacherRemoveModule(id) { const { error } = await sb.rpc("teacher_remove_module", { p_module: id }); if (error) throw error; }
 
 export function initLive(meta) {
@@ -100,7 +103,8 @@ export async function loadLive() {
 
   const ttGroups = {};
   for (const g of groups) ttGroups[g.id] = { id: g.id, name: g.name, programme: g.programme, short: g.short, color: g.color, calendar: g.calendar, attGroup: g.code, sessions: [] };
-  for (const l of lessons) ttGroups[l.group_id]?.sessions.push([l.date, l.start_min, l.end_min, l.module_id, l.type, l.lecturer_ids || [], l.room, l.week_type, l.week_label]);
+  for (const l of lessons) ttGroups[l.group_id]?.sessions.push([l.date, l.start_min, l.end_min, l.module_id, l.type, l.lecturer_ids || [], l.room, l.week_type, l.week_label, l.id,
+    l.moved_from ? { from: l.moved_from, at: l.moved_at, by: l.moved_by, note: l.move_note } : null]);
   const ttModules = Object.fromEntries(ttMods.map((m) => [m.id, m]));
 
   // marks: students & teachers load everything they can see; admin loads per module on demand
