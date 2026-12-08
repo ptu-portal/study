@@ -1,0 +1,25 @@
+name: OneDrive login
+# Run once (Actions → OneDrive login → Run workflow), open the running job's log and follow the
+# "To sign in, use a web browser to open https://microsoft.com/devicelogin and enter the code …" line.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node sync/onedrive-login.mjs
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          MS_TENANT: ${{ vars.MS_TENANT || 'common' }}
+          ATTENDANCE_FILE: ${{ vars.ATTENDANCE_FILE }}

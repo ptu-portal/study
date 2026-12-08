@@ -1,0 +1,212 @@
+// Live mode: data comes from Supabase (Postgres + row-level security).
+// The database decides what each signed-in person may read or change; this file only
+// asks for data and shapes it like the static bundles so every screen works the same.
+
+const CODE_TO_CHAR = { P: "P", AA: "A", UA: "U" };
+export const CHAR_TO_CODE = { P: "P", A: "AA", U: "UA" };
+let sb = null, cfg = null;
+
+export const getClient = () => sb;
+
+export function initLive(meta) {
+  cfg = meta.supabase;
+  // eslint-disable-next-line no-undef
+  sb = window.supabase.createClient(cfg.url, cfg.anonKey, {
+    db: { schema: "portal" },
+    auth: { persistSession: true, autoRefreshToken: true, storageKey: "ptu.live.auth" },
+  });
+  return sb;
+}
+
+const emailFor = (username) => `${username.trim().toLowerCase()}@${cfg.emailDomain || "ptu-portal.local"}`;
+
+export async function liveLogin(username, password, remember) {
+  const { error } = await sb.auth.signInWithPassword({ email: emailFor(username), password });
+  if (error) throw new Error("bad");
+  localStorage.setItem("ptu.remember", remember ? "1" : "0");
+  sessionStorage.setItem("ptu.alive", "1");
+}
+
+export async function liveHasSession() {
+  const { data } = await sb.auth.getSession();
+  if (!data.session) return false;
+  if (localStorage.getItem("ptu.remember") === "0" && !sessionStorage.getItem("ptu.alive")) {
+    await sb.auth.signOut(); // "keep me signed in" was off and the browser was closed
+    return false;
+  }
+  return true;
+}
+
+export async function liveLogout() { try { await sb.auth.signOut(); } catch { /* offline */ } }
+
+export async function changePassword(pw) {
+  const { error } = await sb.auth.updateUser({ password: pw });
+  if (error) throw error;
+}
+
+async function all(table, select = "*", build = (q) => q) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build(sb.from(table).select(select)).range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
+
+export function computeStats(marks, sessions, planned, settings, status) {
+  let P = 0, AA = 0, UA = 0, rec = 0;
+  sessions.forEach((s, i) => {
+    if (s.status) return;
+    const m = marks[i];
+    if (m === "P") P++; else if (m === "A") AA++; else if (m === "U") UA++;
+    if (m && m !== ".") rec++;
+  });
+  const den = planned || sessions.filter((s) => !s.status).length || 1;
+  const absence = settings.includeAA ? UA + AA : UA;
+  const st = { P, AA, UA, rec, planned: planned || den, presentPct: P / den, uaPct: UA / den, absPct: (UA + AA) / den, flagPct: absence / den };
+  st.flag = status !== "Active" ? "Inactive" : rec === 0 ? "No data" : st.flagPct >= settings.meeting ? "MEETING"
+    : st.flagPct > settings.atRisk ? "AT RISK" : st.uaPct > settings.warnUA ? "WARNING" : "OK";
+  st.recPct = rec ? P / rec : null;
+  return st;
+}
+
+export async function loadLive() {
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) throw new Error("signed out");
+  const { data: prof, error } = await sb.from("profiles").select("*").eq("user_id", user.id).single();
+  if (error || !prof) throw new Error("This login has no portal profile. Contact the Academic Office.");
+
+  const [settingsRows, weeks, notes, groups, teachers, ttMods, lessons, modules, modTeachers, sessions, students, groupTeachers] = await Promise.all([
+    all("settings"), all("calendar_weeks"), all("calendar_notes"), all("groups"), all("teachers"), all("tt_modules"),
+    all("lessons", "*", (q) => q.eq("hidden", false).order("date").order("start_min")), all("modules"), all("module_teachers"),
+    all("sessions", "*", (q) => q.order("module_id").order("seq")), all("students"), all("group_teachers"),
+  ]);
+  const st = settingsRows[0] || {};
+  const settings = { warnUA: Number(st.warn_ua ?? 0.1), atRisk: Number(st.at_risk ?? 0.2), meeting: Number(st.meeting ?? 0.5), includeAA: st.include_aa ?? true, actions: st.actions || {} };
+
+  const calendar = { notes: notes.map((n) => ({ wc: n.wc, text: n.text })) };
+  for (const w of weeks) (calendar[w.calendar] ||= []).push({ wc: w.wc, label: w.label });
+
+  const lecturers = {};
+  for (const t of teachers) for (const lid of t.lecturer_ids || []) lecturers[lid] = t.name;
+  const teacherName = Object.fromEntries(teachers.map((t) => [t.id, t.name]));
+
+  const ttGroups = {};
+  for (const g of groups) ttGroups[g.id] = { id: g.id, name: g.name, programme: g.programme, short: g.short, color: g.color, calendar: g.calendar, attGroup: g.code, sessions: [] };
+  for (const l of lessons) ttGroups[l.group_id]?.sessions.push([l.date, l.start_min, l.end_min, l.module_id, l.type, l.lecturer_ids || [], l.room, l.week_type, l.week_label]);
+  const ttModules = Object.fromEntries(ttMods.map((m) => [m.id, m]));
+
+  // marks: students & teachers load everything they can see; admin loads per module on demand
+  const marksBySession = new Map();
+  const loadAllMarks = prof.role !== "admin";
+  if (loadAllMarks) {
+    const marks = await all("marks", "session_id,student_id,code");
+    for (const m of marks) {
+      if (!marksBySession.has(m.session_id)) marksBySession.set(m.session_id, new Map());
+      marksBySession.get(m.session_id).set(m.student_id, m.code);
+    }
+  }
+  let statsRows = [];
+  if (!loadAllMarks) statsRows = await all("student_module_stats");
+  const statsMap = new Map(statsRows.map((r) => [`${r.module_id}|${r.student_id}`, r]));
+
+  const studentById = Object.fromEntries(students.map((s) => [s.id, s]));
+  const sessByModule = {};
+  for (const s of sessions) (sessByModule[s.module_id] ||= []).push({ id: s.id, seq: s.seq, wk: s.wk, tw: s.tw, date: s.date, day: s.day, time: s.time, type: s.type, status: s.status });
+  const modTeacherNames = {};
+  for (const mt of modTeachers) (modTeacherNames[mt.module_id] ||= []).push(teacherName[mt.teacher_id] || mt.teacher_id);
+
+  const attendance = modules.map((m) => {
+    const sess = sessByModule[m.id] || [];
+    const studs = students.filter((s) => s.group_id === m.group_id).sort((a, b) => a.no - b.no);
+    const mod = {
+      sheet: m.id, group: m.group_code, programme: ttGroups[m.group_id]?.programme, code: m.code, name: m.name, leader: m.leader,
+      teachers: (modTeacherNames[m.id] || []).sort(), planned: m.planned || sess.filter((s) => !s.status).length, sessions: sess,
+      timetableGroup: m.group_id, ttModules: m.timetable_modules || [], marksLoaded: loadAllMarks, editable: prof.role === "admin" || (prof.role === "teacher" && (modTeacherNames[m.id] || []).includes(teacherName[prof.teacher_id])),
+    };
+    const rows = studs.map((s) => {
+      const marks = sess.map((se) => CODE_TO_CHAR[marksBySession.get(se.id)?.get(s.id)] || ".").join("");
+      let stats = computeStats(marks, sess, mod.planned, settings, s.status);
+      if (!loadAllMarks) {
+        const r = statsMap.get(`${m.id}|${s.id}`);
+        if (r) stats = statsFromCounts(r, mod, settings, s.status);
+      }
+      return { key: s.id, no: s.no, first: s.first_name, last: s.last_name, middle: s.middle_name, status: s.status, marks, stats };
+    });
+    if (prof.role === "student") mod.me = rows.find((r) => r.key === prof.student_id) || { marks: "", stats: computeStats("", [], 0, settings, "Active") };
+    else mod.students = rows;
+    return mod;
+  });
+
+  const base = { v: 1, live: true, generated: new Date().toLocaleString(), settings, username: prof.username, role: prof.role, calendar,
+    timetable: { groups: ttGroups, modules: ttModules, lecturers } };
+  if (prof.role === "student") {
+    const s = studentById[prof.student_id] || {};
+    return { ...base, attendance: attendance.filter((m) => m.me && m.timetableGroup === s.group_id),
+      user: { name: `${s.last_name || ""} ${s.first_name || ""}`.trim() || prof.display_name, first: s.first_name, last: s.last_name, middle: s.middle_name,
+        group: s.group_code, no: s.no, programme: s.programme, level: s.level, status: s.status, timetableGroup: s.group_id } };
+  }
+  if (prof.role === "teacher") {
+    const t = teachers.find((x) => x.id === prof.teacher_id) || {};
+    return { ...base, attendance, user: { name: t.name || prof.display_name, lecturerIds: t.lecturer_ids || [] } };
+  }
+  const tGroups = {}, tSheets = {};
+  for (const gt of groupTeachers) (tGroups[gt.teacher_id] ||= []).push(gt.group_id);
+  for (const mt of modTeachers) (tSheets[mt.teacher_id] ||= []).push(mt.module_id);
+  return { ...base, attendance, user: { name: prof.display_name || "Academic Administration" },
+    teachers: teachers.map((t) => ({ name: t.name, ids: t.lecturer_ids || [], groups: tGroups[t.id] || [], sheets: tSheets[t.id] || [] })).sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+function statsFromCounts(r, mod, settings, status) {
+  const P = Number(r.p), AA = Number(r.aa), UA = Number(r.ua), rec = P + AA + UA;
+  const den = mod.planned || 1, absence = settings.includeAA ? UA + AA : UA;
+  const st = { P, AA, UA, rec, planned: den, presentPct: P / den, uaPct: UA / den, absPct: (UA + AA) / den, flagPct: absence / den };
+  st.flag = status !== "Active" ? "Inactive" : rec === 0 ? "No data" : st.flagPct >= settings.meeting ? "MEETING"
+    : st.flagPct > settings.atRisk ? "AT RISK" : st.uaPct > settings.warnUA ? "WARNING" : "OK";
+  st.recPct = rec ? P / rec : null;
+  return st;
+}
+
+export async function loadModuleMarks(mod, settings) {
+  if (mod.marksLoaded) return;
+  const ids = mod.sessions.map((s) => s.id);
+  const map = new Map();
+  for (let i = 0; i < ids.length; i += 150) {
+    const rows = await all("marks", "session_id,student_id,code", (q) => q.in("session_id", ids.slice(i, i + 150)));
+    for (const r of rows) map.set(`${r.session_id}|${r.student_id}`, r.code);
+  }
+  for (const row of mod.students || []) {
+    row.marks = mod.sessions.map((s) => CODE_TO_CHAR[map.get(`${s.id}|${row.key}`)] || ".").join("");
+    row.stats = computeStats(row.marks, mod.sessions, mod.planned, settings, row.status);
+  }
+  mod.marksLoaded = true;
+}
+
+// changes: [{studentId, code: "P"|"AA"|"UA"|null}]
+export async function saveSession(mod, idx, changes, status, settings) {
+  const sess = mod.sessions[idx];
+  if ((status || null) !== (sess.status || null)) {
+    const { error } = await sb.from("sessions").update({ status: status || null }).eq("id", sess.id);
+    if (error) throw error;
+    sess.status = status || null;
+  }
+  const ups = changes.filter((c) => c.code).map((c) => ({ session_id: sess.id, student_id: c.studentId, code: c.code, source: "web" }));
+  const dels = changes.filter((c) => !c.code).map((c) => c.studentId);
+  if (ups.length) {
+    const { error } = await sb.from("marks").upsert(ups, { onConflict: "session_id,student_id" });
+    if (error) throw error;
+  }
+  if (dels.length) {
+    const { error } = await sb.from("marks").delete().eq("session_id", sess.id).in("student_id", dels);
+    if (error) throw error;
+  }
+  for (const c of changes) {
+    const row = mod.students.find((r) => r.key === c.studentId);
+    if (!row) continue;
+    const arr = row.marks.split("");
+    arr[idx] = c.code ? CODE_TO_CHAR[c.code] : ".";
+    row.marks = arr.join("");
+  }
+  for (const row of mod.students) row.stats = computeStats(row.marks, mod.sessions, mod.planned, settings, row.status);
+}

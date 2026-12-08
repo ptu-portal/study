@@ -1,0 +1,15 @@
+{
+  "name": "ptu-portal",
+  "private": true,
+  "type": "module",
+  "description": "PTU Portal: OneDrive sync job and tools",
+  "scripts": {
+    "sync": "node sync/onedrive-sync.mjs",
+    "onedrive-login": "node sync/onedrive-login.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "exceljs": "^4.4.0"
+  }
+}

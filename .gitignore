@@ -1,0 +1,9 @@
+# Raw source files contain personal data - never commit them
+data-source/
+# Passwords for every account - keep offline / share privately
+private/
+__pycache__/
+.DS_Store
+node_modules/
+site/data/u/
+site/data/meta.json

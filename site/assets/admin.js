@@ -1,0 +1,681 @@
+// Admin panel: see and control everything. Every change goes straight to the database as the
+// signed-in administrator (row-level security allows admins everything, nobody else).
+import { parseAttendanceWorkbook, parseTimetableWorkbook, parseTimetableJson, buildDataset, newPassword } from "./importers.js";
+import { planImport, applyPlan } from "./sync.js";
+import { getClient } from "./live.js";
+
+let A = null;          // cached admin data
+let loading = null;
+let pendingPlan = null; // import preview waiting for "Apply"
+let lastResult = null;
+let C = null;           // context from app.js (helpers, render, toast, reload)
+
+const TABS = [["", "Overview"], ["sync", "Excel & OneDrive"], ["timetable", "Timetable"], ["students", "Students"], ["teachers", "Teachers"],
+  ["modules", "Modules"], ["logins", "Logins"], ["settings", "Settings"], ["activity", "Activity"]];
+
+async function all(table, select = "*", build = (q) => q) {
+  const sb = getClient(); const out = [];
+  for (let f = 0; ; f += 1000) {
+    const { data, error } = await build(sb.from(table).select(select)).range(f, f + 999);
+    if (error) throw new Error(`${table}: ${error.message}`);
+    out.push(...data); if (data.length < 1000) return out;
+  }
+}
+
+export function invalidateAdmin() { A = null; }
+
+async function loadAdmin() {
+  const sb = getClient();
+  const [groups, students, teachers, modules, moduleTeachers, groupTeachers, profiles, settings, ttModules, syncLog, secrets] = await Promise.all([
+    all("groups"), all("students"), all("teachers"), all("modules"), all("module_teachers"), all("group_teachers"), all("profiles"),
+    sb.from("settings").select("*").eq("id", 1).single().then((r) => r.data), all("tt_modules"),
+    sb.from("sync_log").select("*").order("at", { ascending: false }).limit(40).then((r) => r.data || []),
+    all("secrets", "key,value,updated_at"),
+  ]);
+  const sec = Object.fromEntries(secrets.map((s) => [s.key, s.value]));
+  A = { groups, students, teachers, modules, moduleTeachers, groupTeachers, profiles, settings, ttModules, syncLog, sec };
+}
+
+function need() {
+  if (A) return null;
+  if (!loading) loading = loadAdmin().then(() => { loading = null; C.render(); }).catch((e) => { loading = null; C.toast(`Couldn't load admin data: ${e.message}`, true); });
+  return `<div class="boot inline"><div class="spinner"></div><span>Loading admin data…</span></div>`;
+}
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const opt = (v, label, sel) => `<option value="${esc(v)}" ${sel ? "selected" : ""}>${esc(label)}</option>`;
+const ago = (t) => { if (!t) return "never"; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+
+// ------------------------------------------------------------------ entry
+export function adminView(args, ctx) {
+  C = ctx;
+  const tab = args[0] || "";
+  const nav = `<nav class="admin-tabs">${TABS.map(([k, l]) => `<a href="#/admin${k ? "/" + k : ""}" class="${k === tab ? "active" : ""}">${l}</a>`).join("")}</nav>`;
+  const wait = need(); if (wait) return C.header("Admin panel") + nav + wait;
+  const body = { "": overview, sync: syncPage, timetable: timetablePage, students: studentsPage, teachers: teachersPage, modules: modulesPage, logins: loginsPage,
+    settings: settingsPage, activity: activityPage }[tab];
+  return body ? body(args.slice(1)) .replace("<!--NAV-->", nav) : C.notFound();
+}
+
+const page = (title, sub, right, body) => C.header(title, sub, right) + "<!--NAV-->" + body;
+
+// ------------------------------------------------------------------ overview
+function overview() {
+  const st = A.sec.onedrive_state || {}, od = A.sec.onedrive || {};
+  const pend = A.sec.pending_logins || [];
+  const lastErr = A.syncLog.find((l) => l.kind === "onedrive" && l.summary?.error);
+  const lastOk = A.syncLog.find((l) => l.kind === "onedrive" && !l.summary?.error);
+  const active = A.students.filter((s) => s.status === "Active").length;
+  return page("Admin panel", "See and control everything in the portal", "", `
+  <div class="kpis">
+    <a class="kpi" href="#/admin/students"><small>Students</small><strong>${A.students.length}</strong><span><em class="flag-ok">${active} active</em></span></a>
+    <a class="kpi" href="#/admin/teachers"><small>Teachers</small><strong>${A.teachers.length}</strong></a>
+    <a class="kpi" href="#/admin/modules"><small>Attendance modules</small><strong>${A.modules.length}</strong></a>
+    <a class="kpi" href="#/admin/logins"><small>Logins</small><strong>${A.profiles.length}</strong></a>
+  </div>
+  ${pend.length ? `<section class="card notice-card"><div class="card-h"><h3>${pend.length} new logins were created by the OneDrive sync</h3></div>
+    <p class="muted">New students or teachers appeared in the Excel files. Download their usernames and passwords, give them out, then clear the list.</p>
+    <div class="row-btns"><button class="btn primary" data-admin="dl-pending">Download new logins (.csv)</button><button class="btn ghost" data-admin="clear-pending">Clear list</button></div></section>` : ""}
+  <div class="grid-2">
+    <section class="card"><div class="card-h"><h3>OneDrive sync</h3><a class="link" href="#/admin/sync">Open</a></div>
+      ${od.refreshToken ? `<p><span class="chip flag-ok">Connected</span> ${esc(od.account || "")}</p>
+        <p class="muted">Last successful sync: <b>${esc(ago(lastOk?.at || st.lastRun))}</b>${lastErr && (!lastOk || lastErr.at > lastOk.at) ? `<br><span class="warn-text">Last attempt failed: ${esc(lastErr.summary.error)}</span>` : ""}</p>`
+        : `<p><span class="chip flag-none">Not connected</span></p><p class="muted">You can still upload the Excel files by hand on the Excel &amp; OneDrive page. To sync automatically every 15 minutes, follow "OneDrive sync" in the README.</p>`}
+    </section>
+    <section class="card"><div class="card-h"><h3>Recent activity</h3><a class="link" href="#/admin/activity">All</a></div>
+      <ul class="mini-list">${A.syncLog.slice(0, 6).map((l) => `<li><a href="#/admin/activity"><span>${esc(kindLabel(l.kind))}${l.summary?.error ? " · failed" : ""}</span><span class="r muted">${esc(ago(l.at))}</span></a></li>`).join("") || `<li class="muted">Nothing yet.</li>`}</ul>
+    </section>
+  </div>`);
+}
+const kindLabel = (k) => ({ "attendance-excel": "Attendance Excel uploaded", "timetable-xlsx": "Timetable (.xlsx) uploaded", "timetable-json": "Timetable JSON uploaded",
+  onedrive: "OneDrive sync", "admin-edit": "Edited in admin panel", test: "Import" }[k] || k);
+
+// ------------------------------------------------------------------ Excel & OneDrive
+function syncPage() {
+  const od = A.sec.onedrive || {}, st = A.sec.onedrive_state || {};
+  const plan = pendingPlan;
+  const W = { new: "new", changed: "changed", total: "in file", removed: "removed", keptManual: "kept (edited by hand)", notInExcel: "not in the file (kept)",
+    add: "to add", change: "to change", clear: "to clear", websiteWins: "website kept (newer)" };
+  const T = { groups: "Groups", lessons: "Timetable lessons", teachers: "Teachers", students: "Students", modules: "Modules", sessions: "Lessons in the register", marks: "Attendance marks", subjects: "Subjects", calendar: "Calendar" };
+  const counts = plan ? Object.entries(plan.counts).map(([k, v]) => `<tr><th>${esc(T[k] || k)}</th><td>${Object.entries(v).map(([a, b]) => `<b>${b}</b> ${esc(W[a] || a)}`).join(" · ")}</td></tr>`).join("") : "";
+  return page("Excel & OneDrive", "Keep the website and the Excel files in step", "", `
+  <section class="card"><div class="card-h"><h3>Automatic two-way sync</h3>${od.refreshToken ? `<span class="chip flag-ok">Connected</span>` : `<span class="chip flag-none">Not connected</span>`}</div>
+    ${od.refreshToken ? `<p>Connected to <b>${esc(od.account || "your Microsoft account")}</b>. Every 15 minutes, marks and cancelled lessons entered on the website are written into the Excel tracker, and changes made in Excel come back here. Last run: <b>${esc(ago(st.lastRun))}</b>.</p>`
+      : `<p class="muted">Not connected yet. Follow the README section "OneDrive sync" (about 10 minutes, free). Until then, upload the files below whenever they change.</p>`}
+    <details class="policy"><summary>How conflicts are handled</summary><ul>
+      <li>A mark typed in Excel fills an empty cell on the website, and changes a mark that came from Excel.</li>
+      <li>A mark entered on the website is written into Excel at the next sync. If the same cell was also changed in Excel in those 15 minutes, the website's mark wins.</li>
+      <li>Clearing a cell in Excel removes the mark on the website, and clearing a mark on the website clears the Excel cell.</li></ul></details>
+  </section>
+  <section class="card"><div class="card-h"><h3>Upload files by hand</h3></div>
+    <div class="upload-grid">
+      <label class="drop" data-kind="attendance"><input type="file" accept=".xlsx" data-admin-file="attendance" hidden>
+        <strong>Attendance tracker</strong><span>PTU_Attendance_Tracker….xlsx</span><em>Choose file</em></label>
+      <label class="drop" data-kind="timetable"><input type="file" accept=".xlsx,.json" data-admin-file="timetable" hidden>
+        <strong>Timetable</strong><span>Timetable export (.xlsx) or timetable builder file (.json)</span><em>Choose file</em></label>
+    </div>
+    <p class="muted small">The file is read in your browser. Nothing changes until you press Apply.</p>
+    <div id="import-status">${plan ? `<h4>Preview: ${esc(plan.fileName)}</h4><table class="tbl"><tbody>${counts}</tbody></table>
+      ${plan.ds.marks ? `<label class="inline-field">When a mark differs
+        <select data-admin="marks-policy">${opt("merge", "Recommended: newest edit wins (website marks are kept and written to Excel)", plan.marksPolicy === "merge")}${opt("excel", "Excel always wins (overwrite website marks)", plan.marksPolicy === "excel")}${opt("keep", "Only add missing marks, change nothing", plan.marksPolicy === "keep")}</select></label>` : ""}
+      ${plan.ds.lessons ? `<p class="muted small">The timetable is replaced by this file. Lessons you added or edited by hand in the admin panel are kept.</p>` : ""}
+      <div class="row-btns"><button class="btn primary" data-admin="apply-import">Apply</button><button class="btn ghost" data-admin="cancel-import">Cancel</button></div>` : ""}
+      ${lastResult ? `<div class="notice ok">${lastResult}</div>` : ""}</div>
+  </section>
+  <section class="card"><div class="card-h"><h3>Download from the website</h3></div>
+    <div class="row-btns"><button class="btn" data-admin="export-attendance">Attendance register (.xlsx)</button><button class="btn" data-admin="export-students">Students (.csv)</button></div>
+    <p class="muted small">The register has a summary sheet and one sheet per module with every lesson and P / AA / UA mark, as currently on the website.</p>
+  </section>`);
+}
+
+async function handleFile(input) {
+  const file = input.files[0]; if (!file) return;
+  const kind = input.dataset.adminFile;
+  const box = document.getElementById("import-status");
+  box.innerHTML = `<div class="boot inline sm"><div class="spinner"></div><span>Reading ${esc(file.name)}…</span></div>`;
+  try {
+    const mapping = A.settings.mapping?.groups ? A.settings.mapping : await (await fetch("assets/default-mapping.json")).json();
+    let timetable = null, attendance = null, source;
+    if (/\.json$/i.test(file.name)) { timetable = parseTimetableJson(JSON.parse(await file.text())); source = "timetable-json"; }
+    else {
+      const wb = await readWorkbook(await file.arrayBuffer());
+      if (wb.getWorksheet("__SOURCE_SCHEDULE")) { timetable = parseTimetableWorkbook(wb); source = "timetable-xlsx"; }
+      else { attendance = parseAttendanceWorkbook(wb, mapping); source = "attendance-excel"; }
+    }
+    if (kind === "attendance" && !attendance) throw new Error("That file is a timetable, not the attendance tracker.");
+    if (kind === "timetable" && !timetable) throw new Error("That file is the attendance tracker, not a timetable.");
+    const ds = buildDataset({ timetable, attendance, mapping, existingTeachers: A.teachers });
+    if (!timetable) { delete ds.groups; delete ds.tt_modules; delete ds.lessons; }
+    if (!attendance) { delete ds.group_teachers; }
+    if (!A.settings.mapping?.groups) await getClient().from("settings").update({ mapping }).eq("id", 1);
+    pendingPlan = await planImport(getClient(), ds, { marksPolicy: "merge" });
+    pendingPlan.fileName = file.name; pendingPlan.kind = source;
+    lastResult = null;
+  } catch (e) {
+    pendingPlan = null; lastResult = null;
+    C.toast(e.message, true);
+  }
+  input.value = "";
+  C.render();
+}
+
+async function readWorkbook(buf) {
+  await loadScript("assets/vendor/exceljs.min.js");
+  const wb = new window.ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  return wb;
+}
+const loadScript = (src) => new Promise((ok, bad) => {
+  if (document.querySelector(`script[src="${src}"]`)) return window.ExcelJS ? ok() : document.querySelector(`script[src="${src}"]`).addEventListener("load", ok);
+  const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => bad(new Error("Couldn't load the Excel reader")); document.head.appendChild(s);
+});
+
+async function applyImport(btn) {
+  const plan = pendingPlan; if (!plan) return;
+  btn.disabled = true;
+  const box = document.getElementById("import-status");
+  try {
+    const res = await applyPlan(getClient(), plan, { kind: plan.kind, onProgress: (s) => { box.innerHTML = `<div class="boot inline sm"><div class="spinner"></div><span>Saving: ${esc(s)}…</span></div>`; } });
+    pendingPlan = null;
+    lastResult = `Done. ${res.newLogins.length ? `${res.newLogins.length} new logins were created; the file with their passwords has been downloaded.` : "No new logins were needed."}`;
+    if (res.newLogins.length) downloadCsv(`ptu-new-logins-${Date.now()}.csv`, [["Role", "Username", "Password", "Name"], ...res.newLogins.map((l) => [l.role, l.username, l.password, l.name])]);
+    A = null; await C.reload();
+  } catch (e) { C.toast(`Import failed: ${e.message}`, true); btn.disabled = false; C.render(); }
+}
+
+function downloadCsv(name, rows) {
+  const csv = "﻿" + rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function exportAttendance(btn) {
+  btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    await loadScript("assets/vendor/exceljs.min.js");
+    const b = C.S.b;
+    const mods = b.attendance;
+    const { loadModuleMarks } = await import("./live.js");
+    for (const m of mods) await loadModuleMarks(m, b.settings);
+    const wb = new window.ExcelJS.Workbook();
+    wb.creator = "PTU Portal";
+    const sum = wb.addWorksheet("Summary");
+    sum.addRow(["Group", "Module sheet", "Module", "No.", "Student", "Status", "Present", "Auth. absence", "Unauth. absence", "Recorded", "Present % of module hours", "Absence % of module hours", "Flag"]);
+    sum.getRow(1).font = { bold: true };
+    for (const m of mods) for (const r of m.students) {
+      const s = r.stats; sum.addRow([m.group, m.sheet, m.name, r.no, `${r.last || ""} ${r.first || ""} ${r.middle || ""}`.trim(), r.status, s.P, s.AA, s.UA, s.rec, s.presentPct, s.absPct, s.flag]);
+    }
+    sum.getColumn(11).numFmt = "0.0%"; sum.getColumn(12).numFmt = "0.0%"; sum.views = [{ state: "frozen", ySplit: 1 }];
+    for (const m of mods) {
+      const ws = wb.addWorksheet(m.sheet.slice(0, 31));
+      ws.addRow([`${m.name}${m.code ? "  (" + m.code + ")" : ""}`]).font = { bold: true, size: 13 };
+      ws.addRow(["Group", m.group, "Planned hours", m.planned, "Teaching staff", (m.teachers || []).join(", ")]);
+      ws.addRow([]);
+      const meta = [["Week", (s) => s.tw || s.wk], ["Date", (s) => s.date], ["Day", (s) => s.day], ["Time", (s) => s.time], ["Type", (s) => s.type], ["Status", (s) => s.status || ""]];
+      for (const [label, f] of meta) ws.addRow(["", "", "", label, ...m.sessions.map(f)]).font = { color: { argb: "FF5D6B68" } };
+      const head = ws.addRow(["No.", "Student", "Status", "Flag", ...m.sessions.map((_, i) => i + 1)]); head.font = { bold: true };
+      for (const r of m.students) {
+        const row = ws.addRow([r.no, `${r.last || ""} ${r.first || ""}`.trim(), r.status, r.stats.flag, ...r.marks.split("").map((c) => ({ P: "P", A: "AA", U: "UA" }[c] || ""))]);
+        r.marks.split("").forEach((c, i) => { if (c === "U" || c === "A" || c === "P") row.getCell(5 + i).fill = { type: "pattern", pattern: "solid", fgColor: { argb: { P: "FFE3F5EA", A: "FFFFF3D6", U: "FFFDE4E1" }[c] } }; });
+      }
+      ws.getColumn(2).width = 30; ws.views = [{ state: "frozen", xSplit: 4, ySplit: 10 }];
+    }
+    const buf = await wb.xlsx.writeBuffer();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    a.download = `PTU_attendance_from_website_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click();
+  } catch (e) { C.toast(`Export failed: ${e.message}`, true); }
+  btn.disabled = false; btn.textContent = "Attendance register (.xlsx)";
+}
+
+
+// ------------------------------------------------------------------ timetable editor
+const TT = new Map(); // "<group>|<monday>" -> lessons (loaded on demand)
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const toMin = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + (m || 0); };
+const isoAdd = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const monday = (iso) => { const d = new Date(iso + "T12:00:00Z"); return isoAdd(iso, -((d.getUTCDay() + 6) % 7)); };
+const wd = (iso) => (new Date(iso + "T12:00:00Z").getUTCDay() + 6) % 7;
+const ttKey = () => `${C.S.prefs.admTG}|${C.S.prefs.admTW}`;
+function lecturerName(id) { const t = A.teachers.find((x) => (x.lecturer_ids || []).includes(id)); return t ? t.name : id; }
+function teacherOfLecturer(ids) { return A.teachers.find((t) => (t.lecturer_ids || []).some((x) => (ids || []).includes(x)))?.id || ""; }
+
+function timetablePage() {
+  const P = C.S.prefs;
+  const groups = [...A.groups].sort((a, b) => a.programme.localeCompare(b.programme) || a.name.localeCompare(b.name));
+  if (!P.admTG || !groups.some((g) => g.id === P.admTG)) P.admTG = groups[0]?.id;
+  if (!P.admTW) P.admTW = monday(new Date().toISOString().slice(0, 10));
+  const key = ttKey();
+  let list = TT.get(key);
+  if (!list) {
+    TT.set(key, null);
+    const wk = P.admTW;
+    getClient().from("lessons").select("*").eq("group_id", P.admTG).gte("date", wk).lte("date", isoAdd(wk, 6)).order("date").order("start_min")
+      .then(({ data, error }) => { if (error) C.toast(error.message, true); TT.set(key, data || []); C.render(); });
+  }
+  const g = A.groups.find((x) => x.id === P.admTG);
+  const mod = (id) => A.ttModules.find((m) => m.id === id);
+  const byDay = {};
+  for (const l of list || []) (byDay[wd(l.date)] ||= []).push(l);
+  const body = list == null ? `<div class="boot inline sm"><div class="spinner"></div><span>Loading lessons…</span></div>`
+    : Object.keys(byDay).length === 0 ? `<p class="muted">No lessons this week for this group.</p>`
+    : Object.entries(byDay).map(([d, ls]) => `<h4 class="tt-day">${DAYS[d]} <small class="muted">${esc(ls[0].date)}</small></h4>
+      <div class="table-wrap"><table class="tbl tt-edit"><colgroup><col style="width:120px"><col><col style="width:28%"><col style="width:110px"><col style="width:90px"></colgroup><tbody>${ls.map((l) => {
+        const m = mod(l.module_id);
+        return `<tr class="${l.hidden ? "is-hidden" : ""}"><td class="nowrap">${hm(l.start_min)}–${hm(l.end_min)}</td>
+        <td><span class="swatch" style="background:${esc(m?.tint || "#eee")};border-color:${esc(m?.edge || "#ccc")}"></span><b>${esc(m?.name || l.module_id || "—")}</b>
+          <small class="muted block">${esc(l.type || "")}${l.manual ? " · edited by hand" : ""}${l.hidden ? " · deleted" : ""}</small></td>
+        <td>${esc((l.lecturer_ids || []).map(lecturerName).join(", "))}</td><td>${esc(l.room || "")}</td>
+        <td class="row-btns">${l.hidden ? `<button class="btn sm" data-admin="restore-lesson" data-id="${esc(l.id)}">Restore</button>`
+          : `<button class="btn sm" data-admin="edit-lesson" data-id="${esc(l.id)}">Edit</button>`}</td></tr>`;
+      }).join("")}</tbody></table></div>`).join("");
+  return page("Timetable", g ? `${g.programme} · ${g.name}` : "", `<button class="btn primary" data-admin="edit-lesson" data-id="">+ Add lesson</button>`, `
+  <section class="card"><div class="toolbar">
+    <select data-admin-pref="admTG">${groups.map((x) => opt(x.id, `${x.code ? x.code + " · " : ""}${x.short} ${x.name}`, x.id === P.admTG)).join("")}</select>
+    <div class="row-btns"><button class="btn sm" data-admin="tt-week" data-delta="-7" aria-label="Previous week">‹</button>
+      <input type="date" value="${esc(P.admTW)}" data-admin-pref="admTW">
+      <button class="btn sm" data-admin="tt-week" data-delta="7" aria-label="Next week">›</button></div></div>
+    <p class="muted small">Week of ${esc(P.admTW)}. Changes show on everyone's timetable straight away. A lesson you edit or delete here keeps your version even if a new timetable file is uploaded later.</p>
+    ${body}</section>
+  <section class="card"><div class="card-h"><h3>Subjects</h3><button class="btn sm" data-admin="edit-subject" data-id="">+ Add subject</button></div>
+    <div class="chips">${[...A.ttModules].sort((a, b) => a.name.localeCompare(b.name)).map((m) => `<button class="chip subj" data-admin="edit-subject" data-id="${esc(m.id)}" style="background:${esc(m.tint || "#eee")};color:${esc(m.ink || "#222")};border-color:${esc(m.edge || "#ccc")}">${esc(m.name)}</button>`).join("")}</div></section>`);
+}
+
+function lessonForm(id) {
+  const l = id ? (TT.get(ttKey()) || []).find((x) => x.id === id) : { date: C.S.prefs.admTW, start_min: 540, end_min: 620, type: "Lecture", lecturer_ids: [], week_type: "Teaching" };
+  if (!l) return "";
+  const subj = [...A.ttModules].sort((a, b) => a.name.localeCompare(b.name));
+  const tid = teacherOfLecturer(l.lecturer_ids);
+  return form(id ? "Edit lesson" : "Add lesson", "save-lesson", `
+    <input type="hidden" name="id" value="${esc(id || "")}">
+    <div class="f3"><label>Date<input type="date" name="date" required value="${esc(l.date)}"></label>
+      <label>Starts<input type="time" name="start" required value="${hm(l.start_min)}"></label>
+      <label>Ends<input type="time" name="end" required value="${hm(l.end_min)}"></label></div>
+    <label>Subject<select name="module_id" required>${subj.map((m) => opt(m.id, m.name, m.id === l.module_id)).join("")}</select></label>
+    <div class="f2"><label>Type<input name="type" list="ltypes" value="${esc(l.type || "")}"><datalist id="ltypes"><option>Lecture</option><option>Seminar</option><option>Lab</option><option>Tutorial</option><option>Exam</option></datalist></label>
+      <label>Room<input name="room" value="${esc(l.room || "")}"></label></div>
+    <label>Teacher<select name="teacher">${opt("", "— none —", !tid)}${[...A.teachers].sort((a, b) => a.name.localeCompare(b.name)).map((t) => opt(t.id, t.name, t.id === tid)).join("")}</select></label>
+    ${id ? `<fieldset><legend>Apply the change to</legend>
+      <label class="check"><input type="radio" name="scope" value="one" checked> Only this lesson</label>
+      <label class="check"><input type="radio" name="scope" value="following"> This and every later week (same subject, weekday and time)</label>
+      <label class="check"><input type="radio" name="scope" value="all"> Every week of the semester (same subject, weekday and time)</label></fieldset>`
+      : `<label>Repeat every week until <small class="muted">(optional)</small><input type="date" name="until"></label>`}`,
+    id ? `<button type="button" class="btn danger" data-admin="delete-lesson" data-id="${esc(id)}">Delete…</button>` : "");
+}
+
+function subjectForm(id) {
+  const m = A.ttModules.find((x) => x.id === id) || { tint: "#E8F1FB", ink: "#1F3B57", edge: "#8DB3DA" };
+  return form(id ? "Edit subject" : "Add subject", "save-subject", `
+    <input type="hidden" name="id" value="${esc(id || "")}">
+    <label>Name<input name="name" required value="${esc(m.name || "")}"></label>
+    <div class="f2"><label>Short name<input name="short" value="${esc(m.short || "")}"></label><label>Code<input name="code" value="${esc(m.code || "")}"></label></div>
+    <div class="f3"><label>Background<input type="color" name="tint" value="${esc(m.tint)}"></label><label>Text<input type="color" name="ink" value="${esc(m.ink)}"></label><label>Border<input type="color" name="edge" value="${esc(m.edge)}"></label></div>`);
+}
+
+// lessons of the same series: same group, subject, weekday and start time
+async function seriesIds(l, scope) {
+  if (scope === "one") return [l.id];
+  let qy = getClient().from("lessons").select("id,date").eq("group_id", l.group_id).eq("module_id", l.module_id).eq("start_min", l.start_min).eq("hidden", false);
+  if (scope === "following") qy = qy.gte("date", l.date);
+  const { data, error } = await qy; if (error) throw error;
+  return data.filter((x) => wd(x.date) === wd(l.date)).map((x) => x.id);
+}
+
+async function saveLesson(f, v) {
+  const sb = getClient();
+  const s = toMin(v.start), e = toMin(v.end);
+  if (e <= s) throw new Error("The lesson must end after it starts.");
+  const t = A.teachers.find((x) => x.id === v.teacher);
+  const fields = { module_id: v.module_id, type: v.type || null, room: v.room || null, start_min: s, end_min: e, lecturer_ids: t ? [(t.lecturer_ids || [])[0] || t.id] : [], manual: true };
+  if (v.id) {
+    const l = (TT.get(ttKey()) || []).find((x) => x.id === v.id);
+    const ids = await seriesIds(l, v.scope);
+    const shift = (new Date(v.date) - new Date(l.date)) / 864e5;
+    if (shift && v.scope === "one") fields.date = v.date;
+    if (shift && v.scope !== "one") {
+      const { data } = await sb.from("lessons").select("id,date").in("id", ids);
+      for (const r of data) await q(sb.from("lessons").update({ ...fields, date: isoAdd(r.date, shift) }).eq("id", r.id));
+    } else for (let i = 0; i < ids.length; i += 200) await q(sb.from("lessons").update(fields).in("id", ids.slice(i, i + 200)));
+    await logEdit(`Edited ${ids.length} lesson${ids.length > 1 ? "s" : ""} of ${A.ttModules.find((m) => m.id === v.module_id)?.name || v.module_id}`);
+  } else {
+    const rows = [];
+    for (let d = v.date; d <= (v.until || v.date); d = isoAdd(d, 7)) rows.push({ ...fields, group_id: C.S.prefs.admTG, date: d, week_type: "Teaching" });
+    if (rows.length > 60) throw new Error("That repeats more than 60 times; pick an earlier end date.");
+    await q(sb.from("lessons").insert(rows));
+    await logEdit(`Added ${rows.length} lesson${rows.length > 1 ? "s" : ""}`);
+  }
+  TT.clear();
+}
+
+async function deleteLesson(b) {
+  const l = (TT.get(ttKey()) || []).find((x) => x.id === b.dataset.id);
+  openDialog(`<div class="form"><h3>Delete lesson</h3><p>${esc(A.ttModules.find((m) => m.id === l.module_id)?.name || "")}, ${esc(DAYS[wd(l.date)])} ${hm(l.start_min)}</p>
+    <div class="col-btns"><button class="btn danger" data-admin="delete-lesson-go" data-id="${esc(l.id)}" data-scope="one">Delete only this lesson</button>
+    <button class="btn danger" data-admin="delete-lesson-go" data-id="${esc(l.id)}" data-scope="following">Delete this and every later week</button>
+    <button class="btn danger" data-admin="delete-lesson-go" data-id="${esc(l.id)}" data-scope="all">Delete it from every week</button>
+    <button class="btn ghost" data-admin="close">Cancel</button></div></div>`);
+}
+
+// ------------------------------------------------------------------ students
+function studentsPage() {
+  const q = (C.S.prefs.admQ || "").toLowerCase(), g = C.S.prefs.admG || "";
+  const login = new Map(A.profiles.filter((p) => p.student_id).map((p) => [p.student_id, p.username]));
+  const list = A.students.filter((s) => (!g || s.group_code === g) && (!q || `${s.first_name} ${s.last_name} ${s.middle_name} ${s.id}`.toLowerCase().includes(q)))
+    .sort((a, b) => a.group_code.localeCompare(b.group_code, undefined, { numeric: true }) || a.no - b.no);
+  const groups = [...new Set(A.students.map((s) => s.group_code))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return page("Students", `${A.students.length} students`, `<button class="btn primary" data-admin="edit-student" data-id="">+ Add student</button>`, `
+  <section class="card"><div class="toolbar">
+    <input class="search" type="search" placeholder="Search name…" value="${esc(C.S.prefs.admQ || "")}" data-admin-pref="admQ">
+    <select data-admin-pref="admG">${opt("", "All groups", !g)}${groups.map((x) => opt(x, "Group " + x, x === g)).join("")}</select></div>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>Group</th><th class="num">No.</th><th>Name</th><th>Status</th><th>Login</th><th></th></tr></thead><tbody>
+    ${list.map((s) => `<tr><td>${esc(s.group_code)}</td><td class="num">${s.no}</td><td><b>${esc(s.last_name)} ${esc(s.first_name)}</b><small class="muted block">${esc(s.middle_name || "")}</small></td>
+      <td>${s.status === "Active" ? `<span class="chip flag-ok">Active</span>` : `<span class="chip flag-none">${esc(s.status)}</span>`}</td>
+      <td>${login.get(s.id) ? `<code>${esc(login.get(s.id))}</code>` : `<span class="muted">none</span>`}</td>
+      <td class="row-btns"><button class="btn sm" data-admin="edit-student" data-id="${esc(s.id)}">Edit</button>
+        ${login.get(s.id) ? `<button class="btn sm" data-admin="reset-pw" data-user="${esc(login.get(s.id))}">New password</button>` : `<button class="btn sm" data-admin="create-login" data-kind="student" data-id="${esc(s.id)}">Create login</button>`}</td></tr>`).join("")}
+    </tbody></table></div></section>`);
+}
+
+function studentForm(id) {
+  const s = A.students.find((x) => x.id === id) || { status: "Active" };
+  const groups = A.groups.filter((g) => g.code);
+  return form(id ? "Edit student" : "Add student", "save-student", `
+    <input type="hidden" name="id" value="${esc(id || "")}">
+    <div class="f2"><label>Group<select name="group_code" required ${id ? "disabled" : ""}>${groups.map((g) => opt(g.code, `${g.code} · ${g.short} ${g.name}`, g.code === s.group_code)).join("")}</select></label>
+    <label>No. in group<input name="no" type="number" min="1" required value="${esc(s.no ?? nextNo(groups[0]?.code))}" ${id ? "disabled" : ""}></label></div>
+    <label>Last name<input name="last_name" required value="${esc(s.last_name || "")}"></label>
+    <label>First name<input name="first_name" required value="${esc(s.first_name || "")}"></label>
+    <label>Middle name<input name="middle_name" value="${esc(s.middle_name || "")}"></label>
+    <label>Status<select name="status">${["Active", "Transferred out", "Withdrawn", "Suspended", "On leave"].map((x) => opt(x, x, x === s.status)).join("")}</select></label>
+    <label>Notes<textarea name="notes" rows="2">${esc(s.notes || "")}</textarea></label>`,
+    id ? `<button type="button" class="btn danger" data-admin="delete-student" data-id="${esc(id)}">Delete student</button>` : "");
+}
+const nextNo = (code) => Math.max(0, ...A.students.filter((s) => s.group_code === code).map((s) => s.no)) + 1;
+
+// ------------------------------------------------------------------ teachers
+function teachersPage() {
+  const login = new Map(A.profiles.filter((p) => p.teacher_id).map((p) => [p.teacher_id, p.username]));
+  return page("Teachers", `${A.teachers.length} teachers`, `<button class="btn primary" data-admin="edit-teacher" data-id="">+ Add teacher</button>`, `
+  <section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Groups</th><th>Attendance modules</th><th>Login</th><th></th></tr></thead><tbody>
+  ${[...A.teachers].sort((a, b) => a.name.localeCompare(b.name)).map((t) => {
+    const mods = A.moduleTeachers.filter((x) => x.teacher_id === t.id).map((x) => x.module_id);
+    const grps = A.groupTeachers.filter((x) => x.teacher_id === t.id).map((x) => A.groups.find((g) => g.id === x.group_id)).filter(Boolean);
+    return `<tr><td><b>${esc(t.name)}</b></td><td>${esc(grps.map((g) => g.code || g.short).join(", "))}</td><td><small>${esc(mods.join(", ")) || "—"}</small></td>
+      <td>${login.get(t.id) ? `<code>${esc(login.get(t.id))}</code>` : `<span class="muted">none</span>`}</td>
+      <td class="row-btns"><button class="btn sm" data-admin="edit-teacher" data-id="${esc(t.id)}">Edit</button>
+      ${login.get(t.id) ? `<button class="btn sm" data-admin="reset-pw" data-user="${esc(login.get(t.id))}">New password</button>` : `<button class="btn sm" data-admin="create-login" data-kind="teacher" data-id="${esc(t.id)}">Create login</button>`}</td></tr>`;
+  }).join("")}</tbody></table></div></section>`);
+}
+
+function teacherForm(id) {
+  const t = A.teachers.find((x) => x.id === id) || { lecturer_ids: [] };
+  const mods = new Set(A.moduleTeachers.filter((x) => x.teacher_id === id).map((x) => x.module_id));
+  const grps = new Set(A.groupTeachers.filter((x) => x.teacher_id === id).map((x) => x.group_id));
+  return form(id ? "Edit teacher" : "Add teacher", "save-teacher", `
+    <input type="hidden" name="id" value="${esc(id || "")}">
+    <label>Full name<input name="name" required value="${esc(t.name || "")}"></label>
+    ${id ? "" : `<label>Username<input name="username" pattern="[a-z0-9][a-z0-9._-]*" placeholder="e.g. a.karimova" required></label>`}
+    <label>Timetable IDs <small class="muted">(from the timetable file, comma separated)</small><input name="lecturer_ids" value="${esc((t.lecturer_ids || []).join(", "))}"></label>
+    <fieldset><legend>Records attendance for</legend><div class="checks">${A.modules.map((m) => `<label><input type="checkbox" name="mod" value="${esc(m.id)}" ${mods.has(m.id) ? "checked" : ""}> ${esc(m.id)}</label>`).join("")}</div></fieldset>
+    <fieldset><legend>Sees the timetable of</legend><div class="checks">${A.groups.map((g) => `<label><input type="checkbox" name="grp" value="${esc(g.id)}" ${grps.has(g.id) ? "checked" : ""}> ${esc(g.code || g.short + " " + g.name)}</label>`).join("")}</div></fieldset>`,
+    id ? `<button type="button" class="btn danger" data-admin="delete-teacher" data-id="${esc(id)}">Delete teacher</button>` : "");
+}
+
+// ------------------------------------------------------------------ modules
+function modulesPage() {
+  return page("Modules", `${A.modules.length} attendance modules`, `<button class="btn primary" data-admin="edit-module" data-id="">+ Add module</button>`, `
+  <section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Sheet</th><th>Module</th><th>Group</th><th class="num">Planned hours</th><th>Teachers</th><th></th></tr></thead><tbody>
+  ${[...A.modules].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })).map((m) => `<tr><td><code>${esc(m.id)}</code></td><td><b>${esc(m.name)}</b><small class="muted block">${esc(m.code || "")}</small></td>
+    <td>${esc(m.group_code)}</td><td class="num">${m.planned ?? "—"}</td>
+    <td><small>${esc(A.moduleTeachers.filter((x) => x.module_id === m.id).map((x) => A.teachers.find((t) => t.id === x.teacher_id)?.name || x.teacher_id).join(", "))}</small></td>
+    <td class="row-btns"><button class="btn sm" data-admin="edit-module" data-id="${esc(m.id)}">Edit</button><a class="btn sm" href="#/attendance/${encodeURIComponent(m.id)}">Register</a></td></tr>`).join("")}
+  </tbody></table></div></section>`);
+}
+
+function moduleForm(id) {
+  const m = A.modules.find((x) => x.id === id) || { timetable_modules: [] };
+  const groups = A.groups.filter((g) => g.code);
+  return form(id ? `Edit ${id}` : "Add module", "save-module", `
+    <input type="hidden" name="orig" value="${esc(id || "")}">
+    ${id ? "" : `<label>Sheet name (unique)<input name="id" required placeholder="e.g. 308_Physics"></label>
+      <label>Group<select name="group_code">${groups.map((g) => opt(g.code, `${g.code} · ${g.short}`, false)).join("")}</select></label>`}
+    <label>Module name<input name="name" required value="${esc(m.name || "")}"></label>
+    <div class="f2"><label>Code<input name="code" value="${esc(m.code || "")}"></label><label>Planned hours (= 100%)<input name="planned" type="number" min="1" value="${esc(m.planned ?? "")}"></label></div>
+    <label>Module leader<input name="leader" value="${esc(m.leader || "")}"></label>
+    <label>Timetable subjects shown as this module<select name="tt" multiple size="6">${A.ttModules.sort((a, b) => a.name.localeCompare(b.name)).map((t) => opt(t.id, t.name, (m.timetable_modules || []).includes(t.id))).join("")}</select></label>
+    ${id ? `<p class="muted small">Lessons of this module are listed in its register. Add a lesson there with "Add lesson" in the take-attendance screen.</p>` : ""}`);
+}
+
+// ------------------------------------------------------------------ logins
+function loginsPage() {
+  const q = (C.S.prefs.admLQ || "").toLowerCase();
+  const list = A.profiles.filter((p) => !q || `${p.username} ${p.display_name}`.toLowerCase().includes(q)).sort((a, b) => a.role.localeCompare(b.role) || a.username.localeCompare(b.username, undefined, { numeric: true }));
+  return page("Logins", `${A.profiles.length} logins`, `<button class="btn primary" data-admin="new-admin">+ Add administrator</button>`, `
+  <section class="card"><div class="toolbar"><input class="search" type="search" placeholder="Search…" value="${esc(C.S.prefs.admLQ || "")}" data-admin-pref="admLQ">
+    <div class="row-btns"><button class="btn sm" data-admin="create-missing">Create logins for everyone missing one</button></div></div>
+    <p class="muted small">Passwords are stored encrypted and can't be shown. "New password" sets a fresh one and shows it once.</p>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th></th></tr></thead><tbody>
+    ${list.map((p) => `<tr><td><code>${esc(p.username)}</code></td><td>${esc(p.display_name || "")}</td><td>${esc(p.role)}</td>
+      <td class="row-btns"><button class="btn sm" data-admin="reset-pw" data-user="${esc(p.username)}">New password</button>
+      <button class="btn sm ghost" data-admin="delete-login" data-user="${esc(p.username)}">Remove</button></td></tr>`).join("")}
+    </tbody></table></div></section>`);
+}
+
+// ------------------------------------------------------------------ settings
+function settingsPage() {
+  const s = A.settings;
+  return page("Settings", "Thresholds, labels and how the Excel files map onto the timetable", "", `
+  <section class="card"><form data-admin-form="save-settings" class="form">
+    <div class="f3"><label>Warning: unauthorised absence above (%)<input name="warn_ua" type="number" step="0.1" min="0" max="100" value="${(s.warn_ua * 100).toFixed(1)}"></label>
+    <label>At risk: absence above (%)<input name="at_risk" type="number" step="0.1" min="0" max="100" value="${(s.at_risk * 100).toFixed(1)}"></label>
+    <label>Meeting: absence at or above (%)<input name="meeting" type="number" step="0.1" min="0" max="100" value="${(s.meeting * 100).toFixed(1)}"></label></div>
+    <label class="check"><input type="checkbox" name="include_aa" ${s.include_aa ? "checked" : ""}> Count authorised absence towards "at risk" and "meeting"</label>
+    <div class="f2"><label>Institution<input name="institution" value="${esc(s.institution || "")}"></label><label>Semester label<input name="semester" value="${esc(s.semester || "")}"></label></div>
+    <label>Mapping between the Excel tracker and the timetable (JSON)
+      <textarea name="mapping" rows="14" spellcheck="false" class="mono">${esc(JSON.stringify(s.mapping || {}, null, 2))}</textarea></label>
+    <p class="muted small"><b>groups</b>: attendance group code → timetable group id. <b>moduleSheets</b>: attendance sheet → timetable subject ids. <b>teacherAliases</b>: other spellings of teacher names.</p>
+    <div class="row-btns"><button class="btn primary" type="submit">Save settings</button></div></form></section>`);
+}
+
+// ------------------------------------------------------------------ activity
+function activityPage() {
+  return page("Activity", "Imports, OneDrive syncs and admin changes", "", `
+  <section class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Details</th></tr></thead><tbody>
+  ${A.syncLog.map((l) => `<tr><td>${esc(new Date(l.at).toLocaleString())}</td><td>${esc(kindLabel(l.kind))}</td><td><small>${esc(summaryText(l.summary))}</small></td></tr>`).join("") || `<tr><td colspan="3" class="muted">Nothing yet.</td></tr>`}
+  </tbody></table></div></section>
+  <section class="card"><div class="card-h"><h3>Latest attendance changes</h3><button class="btn sm" data-admin="load-marklog">Show</button></div><div id="marklog"></div></section>`);
+}
+function summaryText(s = {}) {
+  if (s.error) return "Failed: " + s.error;
+  const parts = [];
+  if (s.pushed != null) parts.push(`${s.pushed} marks written to Excel, ${s.cleared || 0} cleared, ${s.statusPushed || 0} lesson statuses`);
+  const c = s.counts || s.pull || {};
+  if (c.marks) parts.push(`marks +${c.marks.add} ~${c.marks.change} −${c.marks.clear}`);
+  if (c.students) parts.push(`students +${c.students.new} ~${c.students.changed}`);
+  if (c.lessons) parts.push(`timetable ${c.lessons.total} lessons`);
+  if (s.timetable) parts.push(s.timetable);
+  if (s.newLogins) parts.push(`${s.newLogins} new logins`);
+  if (s.what) parts.push(s.what);
+  return parts.join(" · ") || "—";
+}
+
+// ------------------------------------------------------------------ dialogs & actions
+function form(title, action, fields, extra = "") {
+  return `<form data-admin-form="${action}" class="form"><h3>${esc(title)}</h3>${fields}
+    <div class="row-btns end">${extra}<span class="grow"></span><button type="button" class="btn ghost" data-admin="close">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`;
+}
+export function openDialog(html) {
+  let d = document.getElementById("dlg");
+  if (!d) { d = document.createElement("dialog"); d.id = "dlg"; d.className = "dlg"; document.body.appendChild(d); d.addEventListener("click", onClick); d.addEventListener("submit", onSubmit); d.addEventListener("change", onChange); }
+  d.innerHTML = html; d.showModal();
+  d.querySelector("input:not([type=hidden]):not([disabled]),select,textarea")?.focus();
+}
+const closeDialog = () => document.getElementById("dlg")?.close();
+
+function showPassword(user, pw) {
+  openDialog(`<div class="form"><h3>New password</h3><p>Username: <code>${esc(user)}</code></p><p class="pw-show"><code>${esc(pw)}</code></p>
+    <p class="muted small">Write it down or copy it now; it won't be shown again. The person can change it under Profile.</p>
+    <div class="row-btns end"><button class="btn primary" data-admin="close">Done</button></div></div>`);
+}
+
+async function rpc(fn, args) { const { data, error } = await getClient().rpc(fn, args); if (error) throw new Error(error.message); return data; }
+async function q(p) { const { error } = await p; if (error) throw new Error(error.message); }
+async function logEdit(what) { await getClient().from("sync_log").insert({ kind: "admin-edit", summary: { what } }); }
+
+async function onClick(e) {
+  const b = e.target.closest("[data-admin]"); if (!b) return;
+  const a = b.dataset.admin;
+  const sb = getClient();
+  try {
+    if (a === "close") return closeDialog();
+    if (a === "edit-student") return openDialog(studentForm(b.dataset.id));
+    if (a === "edit-teacher") return openDialog(teacherForm(b.dataset.id));
+    if (a === "edit-module") return openDialog(moduleForm(b.dataset.id));
+    if (a === "edit-lesson") return openDialog(lessonForm(b.dataset.id));
+    if (a === "edit-subject") return openDialog(subjectForm(b.dataset.id));
+    if (a === "delete-lesson") return deleteLesson(b);
+    if (a === "delete-lesson-go") {
+      const l = (TT.get(ttKey()) || []).find((x) => x.id === b.dataset.id);
+      const ids = await seriesIds(l, b.dataset.scope);
+      for (let i = 0; i < ids.length; i += 200) await q(sb.from("lessons").update({ hidden: true, manual: true }).in("id", ids.slice(i, i + 200)));
+      await logEdit(`Deleted ${ids.length} lesson${ids.length > 1 ? "s" : ""}`);
+      TT.clear(); closeDialog(); C.toast(`Deleted ${ids.length} lesson${ids.length > 1 ? "s" : ""}`); return C.reload();
+    }
+    if (a === "restore-lesson") { await q(sb.from("lessons").update({ hidden: false }).eq("id", b.dataset.id)); TT.clear(); C.toast("Restored"); return C.reload(); }
+    if (a === "tt-week") { C.S.prefs.admTW = isoAdd(C.S.prefs.admTW, Number(b.dataset.delta)); return C.render(); }
+    if (a === "new-admin") return openDialog(form("Add administrator", "save-admin", `<label>Username<input name="username" required pattern="[a-z0-9][a-z0-9._-]*"></label><label>Name<input name="name" required></label>`));
+    if (a === "reset-pw") { const pw = newPassword(); await rpc("admin_set_password", { p_username: b.dataset.user, p_password: pw }); return showPassword(b.dataset.user, pw); }
+    if (a === "create-login") {
+      const pw = newPassword();
+      if (b.dataset.kind === "student") {
+        const s = A.students.find((x) => x.id === b.dataset.id);
+        const u = `${s.group_code.toLowerCase()}-${String(s.no).padStart(2, "0")}`;
+        await rpc("admin_upsert_login", { p_username: u, p_password: pw, p_role: "student", p_student: s.id, p_teacher: null, p_display: `${s.last_name} ${s.first_name}`, p_reset: true });
+        showPassword(u, pw);
+      } else {
+        const t = A.teachers.find((x) => x.id === b.dataset.id);
+        await rpc("admin_upsert_login", { p_username: t.id, p_password: pw, p_role: "teacher", p_student: null, p_teacher: t.id, p_display: t.name, p_reset: true });
+        showPassword(t.id, pw);
+      }
+      A = null; return C.render();
+    }
+    if (a === "create-missing") {
+      b.disabled = true;
+      const have = new Set(A.profiles.flatMap((p) => [p.student_id, p.teacher_id]).filter(Boolean));
+      const out = [];
+      for (const t of A.teachers) if (!have.has(t.id)) { const pw = newPassword(); await rpc("admin_upsert_login", { p_username: t.id, p_password: pw, p_role: "teacher", p_student: null, p_teacher: t.id, p_display: t.name, p_reset: false }); out.push(["teacher", t.id, pw, t.name]); }
+      for (const s of A.students) if (s.status === "Active" && !have.has(s.id)) { const u = `${s.group_code.toLowerCase()}-${String(s.no).padStart(2, "0")}`; const pw = newPassword(); await rpc("admin_upsert_login", { p_username: u, p_password: pw, p_role: "student", p_student: s.id, p_teacher: null, p_display: `${s.last_name} ${s.first_name}`, p_reset: false }); out.push(["student", u, pw, `${s.last_name} ${s.first_name}`]); }
+      if (out.length) downloadCsv(`ptu-new-logins-${Date.now()}.csv`, [["Role", "Username", "Password", "Name"], ...out]);
+      C.toast(out.length ? `${out.length} logins created; passwords downloaded` : "Everyone already has a login");
+      A = null; return C.render();
+    }
+    if (a === "delete-login") {
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again to remove"; return; }
+      await rpc("admin_delete_login", { p_username: b.dataset.user }); C.toast("Login removed"); A = null; return C.render();
+    }
+    if (a === "delete-student" || a === "delete-teacher") {
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again to delete (attendance is deleted too)"; return; }
+      const table = a === "delete-student" ? "students" : "teachers";
+      const prof = A.profiles.find((p) => p[a === "delete-student" ? "student_id" : "teacher_id"] === b.dataset.id);
+      if (prof) await rpc("admin_delete_login", { p_username: prof.username });
+      await q(sb.from(table).delete().eq("id", b.dataset.id));
+      await logEdit(`Deleted ${table.slice(0, -1)} ${b.dataset.id}`);
+      closeDialog(); C.toast("Deleted"); A = null; return C.reload();
+    }
+    if (a === "dl-pending") { const p = A.sec.pending_logins || []; return downloadCsv("ptu-new-logins.csv", [["Role", "Username", "Password", "Name"], ...p.map((l) => [l.role, l.username, l.password, l.name])]); }
+    if (a === "clear-pending") { await q(sb.from("secrets").delete().eq("key", "pending_logins")); A = null; return C.render(); }
+    if (a === "apply-import") return applyImport(b);
+    if (a === "cancel-import") { pendingPlan = null; return C.render(); }
+    if (a === "export-attendance") return exportAttendance(b);
+    if (a === "export-students") return downloadCsv("ptu-students.csv", [["Group", "No.", "Last name", "First name", "Middle name", "Status", "Login"],
+      ...A.students.map((s) => [s.group_code, s.no, s.last_name, s.first_name, s.middle_name, s.status, A.profiles.find((p) => p.student_id === s.id)?.username || ""])]);
+    if (a === "load-marklog") {
+      const { data, error } = await sb.from("marks_log").select("*").order("changed_at", { ascending: false }).limit(150);
+      if (error) throw error;
+      const who = new Map(A.profiles.map((p) => [p.user_id, p.display_name || p.username]));
+      document.getElementById("marklog").innerHTML = `<div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>Student</th><th>Change</th><th>By</th></tr></thead><tbody>${data.map((r) =>
+        `<tr><td>${esc(new Date(r.changed_at).toLocaleString())}</td><td>${esc(r.student_id)}</td><td>${esc(r.old_code || "—")} → ${esc(r.new_code || "—")}</td><td>${esc(r.changed_by ? who.get(r.changed_by) || "?" : r.source === "excel" ? "Excel" : "system")}</td></tr>`).join("")}</tbody></table></div>`;
+      return;
+    }
+  } catch (err) { C.toast(err.message || String(err), true); }
+}
+
+async function onSubmit(e) {
+  const f = e.target.closest("form[data-admin-form]"); if (!f) return;
+  e.preventDefault();
+  const a = f.dataset.adminForm, v = Object.fromEntries(new FormData(f).entries()), sb = getClient();
+  const btn = f.querySelector("button[type=submit]"); if (btn) btn.disabled = true;
+  try {
+    if (a === "save-student") {
+      const row = { first_name: v.first_name.trim(), last_name: v.last_name.trim(), middle_name: v.middle_name?.trim() || null, status: v.status, notes: v.notes || null };
+      if (v.id) await q(sb.from("students").update(row).eq("id", v.id));
+      else {
+        const g = A.groups.find((x) => x.code === v.group_code);
+        const id = `${v.group_code}|${Number(v.no)}`;
+        if (A.students.some((s) => s.id === id)) throw new Error(`Group ${v.group_code} already has a student No. ${v.no}`);
+        await q(sb.from("students").insert({ ...row, id, group_code: v.group_code, group_id: g.id, no: Number(v.no), programme: g.programme }));
+      }
+      await logEdit(`${v.id ? "Edited" : "Added"} student ${v.last_name} ${v.first_name}`);
+    } else if (a === "save-teacher") {
+      const ids = v.lecturer_ids.split(",").map((x) => x.trim()).filter(Boolean);
+      const id = v.id || v.username.trim().toLowerCase();
+      if (!v.id && A.teachers.some((t) => t.id === id)) throw new Error("That username is taken");
+      if (!ids.length) ids.push(id); // a timetable id is needed to put them on lessons
+      await q(sb.from("teachers").upsert({ id, name: v.name.trim(), lecturer_ids: ids }));
+      const mods = [...f.querySelectorAll("input[name=mod]:checked")].map((x) => x.value);
+      const grps = [...f.querySelectorAll("input[name=grp]:checked")].map((x) => x.value);
+      await q(sb.from("module_teachers").delete().eq("teacher_id", id));
+      if (mods.length) await q(sb.from("module_teachers").insert(mods.map((m) => ({ module_id: m, teacher_id: id }))));
+      await q(sb.from("group_teachers").delete().eq("teacher_id", id));
+      if (grps.length) await q(sb.from("group_teachers").insert(grps.map((g) => ({ group_id: g, teacher_id: id }))));
+      if (!v.id) { const pw = newPassword(); await rpc("admin_upsert_login", { p_username: id, p_password: pw, p_role: "teacher", p_student: null, p_teacher: id, p_display: v.name.trim(), p_reset: false }); await logEdit(`Added teacher ${v.name}`); A = null; await C.reload(); return showPassword(id, pw); }
+      await logEdit(`Edited teacher ${v.name}`);
+    } else if (a === "save-module") {
+      const tt = [...f.querySelector("select[name=tt]").selectedOptions].map((o) => o.value);
+      const row = { name: v.name.trim(), code: v.code || null, leader: v.leader || null, planned: v.planned ? Number(v.planned) : null, timetable_modules: tt };
+      if (v.orig) await q(sb.from("modules").update(row).eq("id", v.orig));
+      else { const g = A.groups.find((x) => x.code === v.group_code); await q(sb.from("modules").insert({ ...row, id: v.id.trim(), group_id: g.id, group_code: g.code })); }
+      await logEdit(`${v.orig ? "Edited" : "Added"} module ${v.orig || v.id}`);
+    } else if (a === "save-admin") {
+      const pw = newPassword();
+      await rpc("admin_upsert_login", { p_username: v.username, p_password: pw, p_role: "admin", p_student: null, p_teacher: null, p_display: v.name, p_reset: false });
+      A = null; C.render(); return showPassword(v.username, pw);
+    } else if (a === "save-settings") {
+      let mapping; try { mapping = JSON.parse(v.mapping); } catch (x) { throw new Error("The mapping is not valid JSON: " + x.message); }
+      const pctv = (x) => Number(x) / 100;
+      await q(sb.from("settings").update({ warn_ua: pctv(v.warn_ua), at_risk: pctv(v.at_risk), meeting: pctv(v.meeting), include_aa: !!v.include_aa, institution: v.institution, semester: v.semester, mapping }).eq("id", 1));
+      await logEdit("Changed settings");
+    } else if (a === "save-lesson") {
+      await saveLesson(f, v);
+    } else if (a === "save-subject") {
+      const row = { name: v.name.trim(), short: v.short || null, code: v.code || null, tint: v.tint, ink: v.ink, edge: v.edge };
+      const id = v.id || "m_" + v.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40) + "_" + Date.now().toString(36);
+      await q(v.id ? sb.from("tt_modules").update(row).eq("id", id) : sb.from("tt_modules").insert({ ...row, id }));
+      await logEdit(`${v.id ? "Edited" : "Added"} subject ${row.name}`);
+    }
+    closeDialog(); C.toast("Saved"); A = null; await C.reload();
+  } catch (err) { C.toast(err.message || String(err), true); if (btn) btn.disabled = false; }
+}
+
+function onChange(e) {
+  const el = e.target;
+  if (el.dataset.adminFile) return handleFile(el);
+  if (el.dataset.admin === "marks-policy" && pendingPlan) {
+    const p = pendingPlan; planImport(getClient(), p.ds, { marksPolicy: el.value }).then((np) => { pendingPlan = Object.assign(np, { fileName: p.fileName, kind: p.kind }); C.render(); });
+  }
+  if (el.dataset.adminPref) { C.S.prefs[el.dataset.adminPref] = el.dataset.adminPref === "admTW" ? monday(el.value) : el.value; C.render(); }
+  if (el.dataset.admin === "group-code" ) { const no = el.form?.querySelector("input[name=no]"); if (no) no.value = nextNo(el.value); }
+}
+
+export function bindAdmin(app) {
+  app.addEventListener("click", onClick);
+  app.addEventListener("submit", onSubmit);
+  app.addEventListener("change", onChange);
+  app.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el.dataset.adminPref && el.type === "search") {
+      clearTimeout(bindAdmin.t);
+      bindAdmin.t = setTimeout(() => { C.S.prefs[el.dataset.adminPref] = el.value; const pos = el.selectionStart; C.render(); const n = document.querySelector(`[data-admin-pref="${el.dataset.adminPref}"]`); n?.focus(); n?.setSelectionRange(pos, pos); }, 250);
+    }
+  });
+}

@@ -1,0 +1,50 @@
+{
+  "_comment": "Links the attendance tracker (group codes like 308) to the timetable (group ids from the timetable JSON/xlsx), and attendance module sheets to timetable modules. Edit when groups or modules change.",
+  "groups": {
+    "308":    {"timetableGroup": "gipc",     "label": "308"},
+    "IBNS11": {"timetableGroup": "gp210966", "label": "IBNS11"},
+    "401":    {"timetableGroup": "gp240369", "label": "401"},
+    "501":    {"timetableGroup": "gp240804", "label": "501"},
+    "301":    {"timetableGroup": "gp308731", "label": "301"},
+    "302":    {"timetableGroup": "g734489",  "label": "302"},
+    "303":    {"timetableGroup": "gp309265", "label": "303"},
+    "304":    {"timetableGroup": "gp309518", "label": "304"},
+    "402":    {"timetableGroup": "gp310136", "label": "402"},
+    "IBNS10": {"timetableGroup": "gp310445", "label": "IBNS10"},
+    "305":    {"timetableGroup": "g989986",  "label": "305"},
+    "306":    {"timetableGroup": "g886830",  "label": "306"},
+    "307":    {"timetableGroup": "g886859",  "label": "307"},
+    "403":    {"timetableGroup": "g990662",  "label": "403"},
+    "404":    {"timetableGroup": "g991126",  "label": "404"}
+  },
+  "moduleSheets": {
+    "308_EAP1": ["eap"], "308_Calculus": ["calc"], "308_Biology": ["bio"], "308_Chemistry": ["chem"],
+    "History_308": ["hist"], "308_Religion": ["comp"],
+    "IBNS11_EAP": ["m211487"], "IBNS11_Biology": ["m211346"], "IBNS11_Chemistry": ["m211205"],
+    "401_CellSys": ["m242417"], "401_CoreConcepts": ["m241239"], "401_PSS1": ["m243342"],
+    "501_PharmForm": ["m1011"], "501_PhysiolPharm": ["m1001"], "501_ProfSci2": ["m1103"],
+    "301_EAP1": ["m1349"], "301_ICBBio": ["m595995"], "301_ICBChem": ["m1441"],
+    "302_EAP1": ["m1349"], "302_ICBBio": ["m595995"], "302_ICBChem": ["m1441"],
+    "303_InPChem": ["m561517"], "303_FndChem": ["m560704"],
+    "304_StudySkills": ["m563255"], "304_ChemfBio": ["m564012"],
+    "402_CellSys": ["m564993"], "402_Clinical": ["m565498"],
+    "IBNS10_EAP": ["m1715"],
+    "305_EAP1": ["m991589"], "305_MathSS": ["m992459"], "305_AcadSS": ["m991786"],
+    "306_EAP1": ["m991589"], "306_MathSS": ["m992459"], "306_AcadSS": ["m991786"],
+    "307_EAP1": ["m991589"], "307_MathSS": ["m992459"], "307_AcadSS": ["m991786"],
+    "403_FndBM": ["m992922"], "403_IntroMarketing": ["m993581"],
+    "404_FndComp": ["m994268"], "404_ProgPY": ["m994661"]
+  },
+  "_aliases_comment": "Spellings used in the attendance tracker mapped to the teacher's name in the timetable.",
+  "teacherAliases": {
+    "Muxabbat Mirzaolimova": "Muhabbat Mirzaolimova",
+    "Khurshidabonu Kosimova": "Xurshidabonu Kosimova",
+    "Khurshidabonu Qosimova": "Xurshidabonu Kosimova",
+    "Ulugbek Mirzayev": "Ulugbek Mirzaev",
+    "Gavhar Turaeva": "Gavhar Turayeva",
+    "Fathulloh Abdullaev": "Fathulloh Abdullayev",
+    "Robiya Tahir": "Rabiya Tahir"
+  },
+  "loginEmailDomain": "ptu-portal.local",
+  "notATeacher": ["Teacher not listed", "EAP NEW", "(Teacher not listed)", ""]
+}

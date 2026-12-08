@@ -1,0 +1,11 @@
+{
+  "name": "PTU Portal",
+  "short_name": "PTU Portal",
+  "description": "Timetable and attendance for PTU students and teachers",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7f6",
+  "theme_color": "#0f5e59",
+  "icons": [{ "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

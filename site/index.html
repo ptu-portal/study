@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0f5e59">
+  <title>PTU Portal · Timetable &amp; Attendance</title>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <div id="app" aria-live="polite">
+    <div class="boot"><div class="spinner" aria-hidden="true"></div><span>Loading PTU Portal…</span></div>
+  </div>
+  <noscript><p class="noscript">PTU Portal needs JavaScript enabled.</p></noscript>
+  <script src="assets/vendor/supabase.js"></script>
+  <script src="assets/app.js" type="module"></script>
+</body>
+</html>

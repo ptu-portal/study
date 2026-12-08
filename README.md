@@ -1,0 +1,114 @@
+# PTU Portal: timetable & attendance
+
+A mobile-friendly website for Pharmaceutical Technical University.
+
+- **Students** sign in and see only **their own group's timetable** and **their own attendance**: totals and flags per module, every single lesson (date, time, teacher, room, present / authorised / unauthorised / not recorded / upcoming), and a month-by-month breakdown.
+- **Teachers** see **their own teaching timetable**, the timetables of the **groups they teach** and the attendance of **their students**, and **take attendance live** on a phone (P / AA / UA, "mark everyone present", cancel a lesson). Changes save instantly.
+- **Academic Administration** has an **Admin panel** that sees and controls everything:
+  - upload the attendance tracker (.xlsx) or a new timetable (.xlsx export or timetable builder .json), preview what changes, then apply;
+  - edit the timetable directly (move, change, add or delete one lesson or a whole weekly series; add subjects and colours);
+  - add, edit and remove students, teachers and modules, and choose which teacher records which module;
+  - create logins, reset passwords, add more administrators;
+  - change the warning / at-risk / meeting thresholds and the Excel ↔ timetable mapping;
+  - download the whole attendance register as Excel; see an activity log of every import, sync and change.
+- **Two-way OneDrive sync**: every 15 minutes, marks entered on the website are written into the Excel tracker on OneDrive, and changes typed in Excel come back to the website. A new timetable file saved on OneDrive updates the website too.
+- Everyone can change their own password.
+
+## Everything is free
+
+| Part | Service | Cost |
+|---|---|---|
+| Website | GitHub Pages (public repository) | Free |
+| Database and logins | Supabase free plan (500 MB database, 50,000 monthly users) | Free |
+| OneDrive sync every 15 min, daily keep-alive | GitHub Actions (unlimited minutes on public repositories) | Free |
+| Access to OneDrive | Microsoft Entra app registration in PTU's Microsoft 365 | Free |
+
+Two free-plan rules are handled automatically by `.github/workflows/keepalive.yml`: Supabase pauses a free project after a week without use (the job pings it every day), and GitHub pauses scheduled jobs after 60 days without commits (the job switches them back on).
+
+The repository can be public safely: it contains **no personal data and no passwords**. Students, marks and logins live only in the database, protected by row-level security (`supabase/schema.sql`): the database itself refuses to give a student anyone else's data, and only lets a teacher change marks for modules they teach.
+
+## Setting up (about 30 minutes, once)
+
+### 1. Database (Supabase)
+
+1. Create a free project at [supabase.com](https://supabase.com) (region: Frankfurt is closest to Tashkent).
+2. **SQL Editor → New query**: paste all of `supabase/schema.sql`, press **Run**.
+3. In a new query, create the first administrator (choose your own password):
+   ```sql
+   select portal.admin_upsert_login('admin', 'choose-a-strong-password', 'admin', null, null, 'Academic Administration');
+   ```
+4. **Project Settings → Data API → Exposed schemas**: add `portal`, save.
+5. **Authentication → Sign In / Providers → Email**: turn **off** "Allow new users to sign up" and "Confirm email". (Logins are created only from the Admin panel.)
+6. **Project Settings → API keys**: note the **Project URL**, the **anon / publishable** key (safe to publish) and the **service_role / secret** key (secret, only for the OneDrive sync).
+
+### 2. Website (GitHub Pages)
+
+1. In the GitHub repository: **Settings → Pages → Source: GitHub Actions**.
+2. **Settings → Secrets and variables → Actions → Variables**, add:
+   - `SUPABASE_URL` = the Project URL
+   - `SUPABASE_ANON_KEY` = the anon / publishable key
+3. **Actions → Deploy to GitHub Pages → Run workflow** (it also runs on every push). The site appears at `https://<github-user>.github.io/<repo>/`.
+
+### 3. Load the data
+
+1. Open the site, sign in as `admin`, go to **Admin → Excel & OneDrive**.
+2. Upload the **timetable** (.xlsx export or .json), check the preview, press **Apply**.
+3. Upload the **attendance tracker** (.xlsx), check the preview, press **Apply**. Logins are created for every active student and every teacher, and a CSV with their usernames and passwords downloads. Give these out; people can change their password under **Profile**.
+
+Usernames: students `<group>-<number>` (e.g. `308-01`), teachers `<first initial>.<surname>` (e.g. `n.eshbekova`).
+
+### 4. OneDrive sync (PTU Microsoft 365 account)
+
+1. Sign in to [entra.microsoft.com](https://entra.microsoft.com) with your PTU account → **App registrations → New registration**.
+   - Name: `PTU Portal sync`. Supported account types: **Accounts in this organizational directory only**. No redirect URI. **Register**.
+   - Copy the **Application (client) ID** and the **Directory (tenant) ID** from the overview page.
+   - **Authentication → Advanced settings → Allow public client flows: Yes** → Save.
+   - **API permissions → Add a permission → Microsoft Graph → Delegated**: `Files.ReadWrite.All` and `offline_access` → Add.
+   - If PTU's IT doesn't let staff approve apps themselves, ask IT to press **Grant admin consent** on this page (one click).
+   If you can't open App registrations at all, ask IT to create it with the settings above and send you the two IDs.
+2. In OneDrive, open the attendance tracker → **Share → Copy link** (people in PTU). Do the same for the timetable file if you also want it synced.
+3. In GitHub, **Settings → Secrets and variables → Actions**:
+   - **Secrets**: `SUPABASE_SERVICE_KEY` = service_role key, `MS_CLIENT_ID` = Application (client) ID
+   - **Variables**: `MS_TENANT` = Directory (tenant) ID, `ATTENDANCE_FILE` = the attendance link, `TIMETABLE_FILE` = the timetable link (optional)
+4. **Actions → OneDrive login → Run workflow**. Open the running job: its log says *"open https://microsoft.com/devicelogin and enter the code XXXX"*. Do that and sign in with the PTU account that can edit the files.
+5. Add the variable `ONEDRIVE_SYNC_ENABLED` = `true`. The sync now runs every 15 minutes (or press **Run workflow** on **OneDrive sync** to run it now). The Admin panel shows when it last ran.
+
+How the two-way sync decides:
+- A mark typed in Excel fills an empty mark on the website, and changes a mark that came from Excel.
+- A mark entered on the website is written into the Excel cell at the next sync. If the same cell also changed in Excel in those 15 minutes, the website's mark wins (it is the newer, deliberate entry).
+- Clearing a cell in Excel removes the mark from the website; clearing a mark on the website clears the cell.
+- Only the mark cells and lesson-status cells are written, cell by cell, so the workbook's formulas, Summary sheet and charts stay intact.
+- New students or modules added in Excel appear on the website; new logins for them are listed on the Admin overview for download.
+- When the timetable file changes, the timetable on the website is replaced, except lessons the admin edited by hand.
+
+The Microsoft sign-in stays valid as long as the sync keeps running (it renews itself). If it ever stops (password change, 90 days without running), run **OneDrive login** again.
+
+## Attendance rules
+
+They follow the tracker's Settings sheet and can be changed in **Admin → Settings**: percentages use all planned module hours (cancelled lessons removed); blanks are never counted as absences; **WARNING** = unauthorised absence > 10%, **AT RISK** = absence > 20%, **MEETING** = absence ≥ 50%. These were checked against the workbook's own Summary sheet (all 522 flags match).
+
+Every change to a mark is kept in an audit table (`portal.marks_log`: who, when, old → new), visible under **Admin → Activity**.
+
+## Testing
+
+`tests/fake_supabase.py` is a local stand-in for Supabase that runs every request against a local Postgres as the signed-in user, so the real security policies are exercised; `tests/fake_graph.py` stands in for Microsoft Graph. They were used to test: students only see their own rows, teachers can only write marks for their modules, anonymous visitors see nothing; taking attendance, uploads and imports, timetable edits, password resets and the Excel export in the browser; and the two-way sync (website mark → Excel cell, Excel edit → website, clears both ways).
+
+## Static mode (no database)
+
+Without `SUPABASE_URL` the site can still run fully static: `build/build_data.py` builds one AES-256-GCM encrypted bundle per account from the spreadsheets. This is read-only (no live attendance, no admin panel), and kept only as a fallback.
+
+## Project layout
+
+```
+supabase/schema.sql        database tables, security policies, login functions
+site/                      the website (published to GitHub Pages)
+  assets/app.js            screens for students, teachers, admins
+  assets/admin.js          admin panel
+  assets/live.js           database access
+  assets/importers.js      reads the Excel / JSON files (shared with the sync job)
+  assets/sync.js           compares and applies imports (shared with the sync job)
+sync/                      OneDrive two-way sync (runs in GitHub Actions)
+.github/workflows/         deploy site, OneDrive sync, OneDrive login, keep-alive
+build/                     static-mode builder and mapping config
+tests/                     local Supabase and Microsoft Graph stand-ins
+```

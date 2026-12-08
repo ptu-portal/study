@@ -1,0 +1,36 @@
+name: OneDrive sync
+# Two-way sync between the OneDrive Excel files and the website, every 15 minutes (free on public repos).
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      force_timetable:
+        description: "Re-import the timetable even if the file did not change"
+        type: boolean
+        default: false
+concurrency:
+  group: onedrive-sync
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  sync:
+    if: ${{ vars.ONEDRIVE_SYNC_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node sync/onedrive-sync.mjs ${{ inputs.force_timetable && '--force-timetable' || '' }}
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          MS_TENANT: ${{ vars.MS_TENANT || 'common' }}
+          ATTENDANCE_FILE: ${{ vars.ATTENDANCE_FILE }}
+          TIMETABLE_FILE: ${{ vars.TIMETABLE_FILE }}

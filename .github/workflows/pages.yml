@@ -1,0 +1,40 @@
+name: Deploy to GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write site configuration
+        # The Supabase URL and anon key are public by design; the database's row-level security protects the data.
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          EMAIL_DOMAIN: ${{ vars.LOGIN_EMAIL_DOMAIN || 'ptu-portal.local' }}
+        run: |
+          mkdir -p site/data
+          node -e '
+            const fs = require("fs");
+            const meta = { v: 1, institution: "Pharmaceutical Technical University", semester: "Semester 1, 2026-27" };
+            if (process.env.SUPABASE_URL) meta.supabase = { url: process.env.SUPABASE_URL, anonKey: process.env.SUPABASE_ANON_KEY, emailDomain: process.env.EMAIL_DOMAIN };
+            fs.writeFileSync("site/data/meta.json", JSON.stringify(meta, null, 2));
+            console.log(meta.supabase ? "Live mode: " + meta.supabase.url : "Supabase not configured yet");'
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
