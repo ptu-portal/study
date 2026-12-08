@@ -485,7 +485,8 @@ end $$;
 grant execute on all functions in schema portal to authenticated, service_role;
 revoke execute on all functions in schema portal from anon, public;
 grant execute on function portal.ping() to anon;
-grant execute on function portal.site_content() to anon;
+grant execute on function portal.site_content() to anon, authenticated, service_role;
+grant execute on function portal.set_site_content(jsonb) to authenticated, service_role;
 commit;
 
 -- ---------------------------------------------------------------- update 3 (also in supabase/migrations/003_move_lessons.sql)
@@ -572,7 +573,8 @@ end $$;
 grant execute on all functions in schema portal to authenticated, service_role;
 revoke execute on all functions in schema portal from anon, public;
 grant execute on function portal.ping() to anon;
-grant execute on function portal.site_content() to anon;
+grant execute on function portal.site_content() to anon, authenticated, service_role;
+grant execute on function portal.set_site_content(jsonb) to authenticated, service_role;
 commit;
 
 -- ---------------------------------------------------------------- update 4 (also in supabase/migrations/004_…sql)
@@ -633,7 +635,8 @@ end $$;
 grant execute on all functions in schema portal to authenticated, service_role;
 revoke execute on all functions in schema portal from anon, public;
 grant execute on function portal.ping() to anon;
-grant execute on function portal.site_content() to anon;
+grant execute on function portal.site_content() to anon, authenticated, service_role;
+grant execute on function portal.set_site_content(jsonb) to authenticated, service_role;
 commit;
 
 -- ---------------------------------------------------------------- first administrator

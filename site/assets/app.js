@@ -232,11 +232,11 @@ function heroStyle(c) { return `--hero:${c.color};--hero-accent:${c.accent}`; }
 function heroBgHtml(c) {
   return c.bg ? `<img class="hero-bg" src="${esc(c.bg)}" alt="" style="${bgImgStyle(c)}"><div class="hero-tint" style="background:color-mix(in srgb,${c.color} ${c.tint}%,transparent)"></div>` : "";
 }
-const bgImgStyle = (c) => `object-position:${c.bgX}% ${c.bgY}%;transform:scale(${c.bgZoom / 100});transform-origin:${c.bgX}% ${c.bgY}%`;
+const bgImgStyle = (c) => `transform:translate(${c.bgDx}%,${c.bgDy}%) scale(${c.bgZoom / 100})`;
 const LINK_OK = /^(https:\/\/|http:\/\/|mailto:|tel:|#)/i;
 function blockHtml(b) {
   if (!b.show) return "";
-  const al = `style="text-align:${b.align}${b.align === "center" ? ";justify-self:center" : b.align === "right" ? ";justify-self:end" : ""}"`;
+  const al = `style="text-align:${b.align}${b.align === "center" ? ";justify-self:center" : b.align === "right" ? ";justify-self:end" : ""}${b.dx || b.dy ? `;transform:translate(${b.dx || 0}px,${b.dy || 0}px)` : ""}"`;
   switch (b.type) {
     case "brand": return `<div class="hb hb-brand brand big" ${al}>${b.logoImg ? `<img class="hb-logo" src="${esc(b.logoImg)}" alt="">` : b.logo ? logo() : ""}<div><strong>${esc(b.name)}</strong><small>${esc(b.institution)}</small></div></div>`;
     case "headline": return b.text ? `<h2 class="hb hb-h-${b.size}" ${al}>${esc(b.text)}</h2>` : "";

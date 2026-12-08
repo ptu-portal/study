@@ -585,7 +585,9 @@ function blockCard(b, i, n) {
       <button type="button" class="btn sm" data-admin="blk-move" data-b="${b.id}" data-d="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(name)} up">↑ Up</button>
       <button type="button" class="btn sm" data-admin="blk-move" data-b="${b.id}" data-d="1" ${i === n - 1 ? "disabled" : ""} aria-label="Move ${esc(name)} down">↓ Down</button>
       <button type="button" class="btn sm danger" data-admin="blk-del" data-b="${b.id}" aria-label="Delete ${esc(name)}">Delete</button></div>
-    ${blockBody(b)}</div>`;
+    ${blockBody(b)}${b.type === "spacer" ? "" : `<details class="nudge"><summary>Fine position</summary><div class="f2">
+      <label><span>Move right / left <output>${b.dx || 0}</output> px</span><input type="range" data-b="${b.id}" data-k="dx" min="-400" max="400" step="5" value="${b.dx || 0}"></label>
+      <label><span>Move down / up <output>${b.dy || 0}</output> px</span><input type="range" data-b="${b.id}" data-k="dy" min="-400" max="400" step="5" value="${b.dy || 0}"></label></div></details>`}</div>`;
 }
 function contentPage() {
   if (!SC) { getSiteContent().then((c) => { SC = c; C.S.site = c; C.render(); }); return page("Sign-in page", "", "", `<section class="card"><p class="muted">Loading…</p></section>`); }
@@ -605,9 +607,9 @@ function contentPage() {
       <label class="btn">${c.bg ? "Replace photo" : "Upload photo"}<input type="file" accept="image/jpeg,image/png,image/webp" data-admin-bg hidden></label>
       ${c.bg ? `<button type="button" class="btn" data-admin="bg-remove">Remove photo</button>` : ""}</div>
       ${c.bg ? `<p class="muted small">Tip: drag the photo inside the preview to place it.</p>
-      <div class="f3"><label><span>Left / right <output id="bgx-out">${c.bgX}</output>%</span><input type="range" data-g="bgX" min="0" max="100" step="1" value="${c.bgX}"></label>
-      <label><span>Up / down <output id="bgy-out">${c.bgY}</output>%</span><input type="range" data-g="bgY" min="0" max="100" step="1" value="${c.bgY}"></label>
-      <label><span>Zoom <output id="bgz-out">${c.bgZoom}</output>%</span><input type="range" data-g="bgZoom" min="100" max="300" step="5" value="${c.bgZoom}"></label></div>
+      <div class="f3"><label><span>Left / right <output id="bgx-out">${c.bgDx}</output>%</span><input type="range" data-g="bgDx" min="-100" max="100" step="1" value="${c.bgDx}"></label>
+      <label><span>Up / down <output id="bgy-out">${c.bgDy}</output>%</span><input type="range" data-g="bgDy" min="-100" max="100" step="1" value="${c.bgDy}"></label>
+      <label><span>Zoom <output id="bgz-out">${c.bgZoom}</output>%</span><input type="range" data-g="bgZoom" min="30" max="300" step="5" value="${c.bgZoom}"></label></div>
       <div><button type="button" class="btn sm" data-admin="bg-center">Centre the photo</button></div>` : ""}
       ${c.bg ? `<label><span>How much colour covers the photo: <output id="tint-out">${c.tint}</output>%</span><input type="range" data-g="tint" min="0" max="95" step="5" value="${c.tint}"><small class="muted">Higher makes the text easier to read.</small></label>` : ""}
     </fieldset>
@@ -624,11 +626,12 @@ function refreshPreview() {
   document.getElementById("content-preview").innerHTML = C.heroHtml(c);
   const w = document.getElementById("cwarn"), t = contrastWarn(c); w.hidden = !t; w.textContent = t;
   const o = document.getElementById("tint-out"); if (o) o.textContent = c.tint;
-  for (const [id, v] of [["bgx-out", c.bgX], ["bgy-out", c.bgY], ["bgz-out", c.bgZoom]]) { const e = document.getElementById(id); if (e) e.textContent = v; }
+  for (const [id, v] of [["bgx-out", c.bgDx], ["bgy-out", c.bgDy], ["bgz-out", c.bgZoom]]) { const e = document.getElementById(id); if (e) e.textContent = v; }
   document.querySelector("#content-preview .login-hero")?.classList.toggle("has-bg", !!c.bg);
 }
 function editField(el) {  // a form control changed: write it into the draft and refresh the preview
   const val = el.type === "checkbox" ? el.checked : el.type === "range" ? Number(el.value) : el.value;
+  if (el.type === "range") { const o = el.closest("label")?.querySelector("output"); if (o) o.textContent = val; }
   if (el.dataset.g) SC[el.dataset.g] = val;
   else { const b = SC.blocks.find((x) => x.id === el.dataset.b); if (!b) return; if (el.dataset.i !== undefined) b.items[Number(el.dataset.i)][el.dataset.k] = val; else b[el.dataset.k] = val; }
   if (el.type === "checkbox" && el.dataset.k === "show") C.render(); else refreshPreview();
@@ -654,7 +657,7 @@ function shrinkImage(file, max = 1600, keepAlpha = false) {
 const newId = () => "b" + Math.random().toString(36).slice(2, 8);
 function contentClick(a, b) {  // returns true when handled
   if (a === "bg-remove") { SC.bg = ""; C.render(); return true; }
-  if (a === "bg-center") { SC.bgX = 50; SC.bgY = 50; SC.bgZoom = 100; C.render(); return true; }
+  if (a === "bg-center") { SC.bgDx = 0; SC.bgDy = 0; SC.bgZoom = 100; C.render(); return true; }
   if (a === "blk-add") { SC.blocks.push({ id: newId(), show: true, ...NEW_BLOCK[b.dataset.type]() }); C.render(); return true; }
   if (a === "blk-del") { SC.blocks = SC.blocks.filter((x) => x.id !== b.dataset.b); C.render(); return true; }
   if (a === "blk-move") { const i = SC.blocks.findIndex((x) => x.id === b.dataset.b); moveBlock(b.dataset.b, i + Number(b.dataset.d)); return true; }
@@ -986,14 +989,14 @@ export function bindAdmin(app) {
   let pan = null;
   app.addEventListener("pointerdown", (e) => {
     const h = SC && e.target.closest("#content-preview .login-hero.has-bg"); if (!h || e.button) return;
-    pan = { x: e.clientX, y: e.clientY, bx: Number(SC.bgX), by: Number(SC.bgY), r: h.getBoundingClientRect(), h }; h.classList.add("dragging"); h.setPointerCapture?.(e.pointerId); e.preventDefault();
+    pan = { x: e.clientX, y: e.clientY, bx: Number(SC.bgDx), by: Number(SC.bgDy), r: h.getBoundingClientRect(), h }; h.classList.add("dragging"); h.setPointerCapture?.(e.pointerId); e.preventDefault();
   });
   app.addEventListener("pointermove", (e) => {
-    if (!pan) return; const k = 100 / (Number(SC.bgZoom) / 100);
-    SC.bgX = Math.round(Math.min(100, Math.max(0, pan.bx - (e.clientX - pan.x) / pan.r.width * k))); SC.bgY = Math.round(Math.min(100, Math.max(0, pan.by - (e.clientY - pan.y) / pan.r.height * k)));
-    for (const [k2, v] of [["bgX", SC.bgX], ["bgY", SC.bgY]]) { const inp = document.querySelector(`[data-g=${k2}]`); if (inp) inp.value = v; }
-    const im = document.querySelector("#content-preview .hero-bg"); if (im) { im.style.objectPosition = `${SC.bgX}% ${SC.bgY}%`; im.style.transformOrigin = `${SC.bgX}% ${SC.bgY}%`; }
-    for (const [id, v] of [["bgx-out", SC.bgX], ["bgy-out", SC.bgY]]) { const o = document.getElementById(id); if (o) o.textContent = v; }
+    if (!pan) return;
+    SC.bgDx = Math.round(Math.min(100, Math.max(-100, pan.bx + (e.clientX - pan.x) / pan.r.width * 100))); SC.bgDy = Math.round(Math.min(100, Math.max(-100, pan.by + (e.clientY - pan.y) / pan.r.height * 100)));
+    for (const [k2, v] of [["bgDx", SC.bgDx], ["bgDy", SC.bgDy]]) { const inp = document.querySelector(`[data-g=${k2}]`); if (inp) inp.value = v; }
+    const im = document.querySelector("#content-preview .hero-bg"); if (im) im.style.transform = `translate(${SC.bgDx}%,${SC.bgDy}%) scale(${Number(SC.bgZoom) / 100})`;
+    for (const [id, v] of [["bgx-out", SC.bgDx], ["bgy-out", SC.bgDy]]) { const o = document.getElementById(id); if (o) o.textContent = v; }
   });
   const endPan = () => { if (pan) { pan.h.classList.remove("dragging"); pan = null; } };
   app.addEventListener("pointerup", endPan); app.addEventListener("pointercancel", endPan);

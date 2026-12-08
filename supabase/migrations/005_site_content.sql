@@ -26,5 +26,6 @@ end $$;
 grant execute on all functions in schema portal to authenticated, service_role;
 revoke execute on all functions in schema portal from anon, public;
 grant execute on function portal.ping() to anon;
-grant execute on function portal.site_content() to anon;
+grant execute on function portal.site_content() to anon, authenticated, service_role;
+grant execute on function portal.set_site_content(jsonb) to authenticated, service_role;
 commit;

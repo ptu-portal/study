@@ -31,7 +31,7 @@ export const SITE_DEFAULTS = {
       { icon: "check", text: "Every lesson's mark, with an early warning before it becomes a problem", show: true },
       { icon: "lock", text: "Only you, your teachers and the Academic Office can see your attendance", show: true }] },
   ],
-  color: "#145a47", accent: "#c98a12", bg: "", tint: 70, bgX: 50, bgY: 50, bgZoom: 100, valign: "middle",
+  color: "#145a47", accent: "#c98a12", bg: "", tint: 70, bgDx: 0, bgDy: 0, bgZoom: 100, valign: "middle",
   formTitle: "Sign in", hint: "Students sign in with their group and number (for example 308-01). Your login details come from the Academic Office.",
 };
 const HEX = /^#[0-9a-f]{6}$/i, IMG = /^data:image\/(jpeg|png|webp);base64,/;
@@ -41,7 +41,7 @@ const txt = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const safeUrl = (u) => { u = txt(u, 300); return /^(https:\/\/|http:\/\/|mailto:|tel:|#)/i.test(u) ? u : ""; };
 function cleanBlock(b, i) {
   if (!b || typeof b !== "object" || !(b.type in BLOCK_TYPES)) return null;
-  const o = { id: /^[a-z0-9]{1,12}$/i.test(b.id) ? b.id : "x" + i, type: b.type, show: b.show !== false, align: pick(b.align, ["left", "center", "right"], "left") };
+  const o = { id: /^[a-z0-9]{1,12}$/i.test(b.id) ? b.id : "x" + i, type: b.type, show: b.show !== false, align: pick(b.align, ["left", "center", "right"], "left"), dx: num(b.dx, -400, 400, 0), dy: num(b.dy, -400, 400, 0) };
   if (b.type === "brand") Object.assign(o, { name: txt(b.name, 40), institution: txt(b.institution, 80), logo: b.logo !== false, logoImg: IMG.test(b.logoImg) ? b.logoImg : "" });
   if (b.type === "headline") Object.assign(o, { text: txt(b.text, 140), size: pick(b.size, ["s", "m", "l"], "m") });
   if (b.type === "lines") o.items = (Array.isArray(b.items) ? b.items : []).slice(0, 8).map((x) => ({ icon: pick(x?.icon, SITE_ICONS, "check"), text: txt(x?.text, 140), show: x?.show !== false }));
@@ -67,7 +67,7 @@ export function siteContent(raw) {
   return {
     blocks, color: HEX.test(r.color) ? r.color : d.color, accent: HEX.test(r.accent) ? r.accent : d.accent,
     bg: IMG.test(r.bg) ? r.bg : "", tint: Number.isFinite(Number(r.tint)) ? Math.min(100, Math.max(0, Number(r.tint))) : d.tint,
-    bgX: num(r.bgX, 0, 100, 50), bgY: num(r.bgY, 0, 100, 50), bgZoom: num(r.bgZoom, 100, 300, 100),
+    bgDx: num(r.bgDx, -100, 100, 0), bgDy: num(r.bgDy, -100, 100, 0), bgZoom: num(r.bgZoom, 30, 300, 100),
     valign: pick(r.valign, ["top", "middle", "bottom"], d.valign),
     formTitle: typeof r.formTitle === "string" ? txt(r.formTitle, 40) : d.formTitle, hint: typeof r.hint === "string" ? txt(r.hint, 300) : d.hint,
   };

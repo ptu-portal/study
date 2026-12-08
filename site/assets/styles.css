@@ -684,3 +684,6 @@ div.link-row { cursor: default; }
 .login-hero::after { z-index: 0; }
 .site-edit .preview .has-bg { cursor: grab; touch-action: none; }
 .site-edit .preview .has-bg.dragging { cursor: grabbing; }
+
+.nudge summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.hero-bg { transform-origin: center; }
