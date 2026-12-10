@@ -1,6 +1,6 @@
 // Admin panel: see and control everything. Every change goes straight to the database as the
 // signed-in administrator (row-level security allows admins everything, nobody else).
-import { parseAttendanceWorkbook, parseTimetableWorkbook, parseTimetableJson, buildDataset, newPassword } from "./importers.js";
+import { parseAttendanceWorkbook, parseTimetableWorkbook, parseTimetableJson, buildDataset, newPassword, sheetRows } from "./importers.js";
 import { planImport, applyPlan } from "./sync.js";
 import { getClient, getSiteContent, setSiteContent, siteContent, SITE_ICONS, BLOCK_TYPES } from "./live.js";
 
@@ -15,10 +15,10 @@ let C = null;           // context from app.js (helpers, render, toast, reload)
 const SECTIONS = [
   ["", "Overview", []],
   ["timetable", "Timetable", []],
-  ["students", "People", [["students", "Students"], ["teachers", "Teachers"], ["logins", "Logins"]]],
+  ["students", "People", [["students", "Students"], ["teachers", "Teachers"], ["logins", "Logins"], ["ids", "Student IDs"]]],
   ["groups", "Classes", [["groups", "Groups"], ["modules", "Subjects"]]],
   ["sync", "Excel & data", [["sync", "Excel & OneDrive"], ["activity", "Activity"]]],
-  ["settings", "Settings", [["settings", "Settings"], ["content", "Sign-in page"]]],
+  ["settings", "Settings", [["settings", "Settings"], ["mail", "E-mail alerts"], ["content", "Sign-in page"]]],
 ];
 function adminNav(tab) {
   const sec = SECTIONS.find(([k, , kids]) => k === tab || kids.some(([c]) => c === tab)) || SECTIONS[0];
@@ -40,14 +40,14 @@ export function invalidateAdmin() { A = null; }
 
 async function loadAdmin() {
   const sb = getClient();
-  const [groups, students, teachers, modules, moduleTeachers, groupTeachers, profiles, settings, ttModules, syncLog, secrets] = await Promise.all([
+  const [groups, students, teachers, modules, moduleTeachers, groupTeachers, profiles, settings, ttModules, syncLog, secrets, contacts] = await Promise.all([
     all("groups"), all("students"), all("teachers"), all("modules"), all("module_teachers"), all("group_teachers"), all("profiles"),
     sb.from("settings").select("*").eq("id", 1).single().then((r) => r.data), all("tt_modules"),
     sb.from("sync_log").select("*").order("at", { ascending: false }).limit(40).then((r) => r.data || []),
-    all("secrets", "key,value,updated_at"),
+    all("secrets", "key,value,updated_at"), all("contacts").catch(() => []),
   ]);
   const sec = Object.fromEntries(secrets.map((s) => [s.key, s.value]));
-  A = { groups, students, teachers, modules, moduleTeachers, groupTeachers, profiles, settings, ttModules, syncLog, sec };
+  A = { groups, students, teachers, modules, moduleTeachers, groupTeachers, profiles, settings, ttModules, syncLog, sec, contacts };
 }
 
 function need() {
@@ -66,10 +66,12 @@ export function adminView(args, ctx) {
   C = ctx;
   const tab = args[0] || "";
   if (tab !== "content") SC = null;
+  if (tab !== "ids") IDS = null;
+  if (tab !== "mail") MAIL = null;
   const nav = adminNav(tab);
   const wait = need(); if (wait) return C.header("Admin panel") + nav + wait;
   const body = { "": overview, sync: syncPage, timetable: timetablePage, groups: groupsPage, students: studentsPage, teachers: teachersPage, modules: modulesPage, logins: loginsPage,
-    settings: settingsPage, content: contentPage, activity: activityPage }[tab];
+    settings: settingsPage, content: contentPage, mail: mailPage, ids: idsPage, activity: activityPage }[tab];
   return body ? body(args.slice(1)) .replace("<!--NAV-->", nav) : C.notFound();
 }
 
@@ -424,8 +426,8 @@ function studentsPage() {
     <input class="search" type="search" placeholder="Search name…" aria-label="Search students by name" value="${esc(C.S.prefs.admQ || "")}" data-admin-pref="admQ">
     <select data-admin-pref="admG" aria-label="Group">${opt("", "All groups", !g)}${groups.map((x) => opt(x, "Group " + x, x === g)).join("")}</select></div>
     ${bulkBar("students", [["bulk-move", "Move to group…"], ["bulk-status", "Change status…"], ["bulk-logins", "New passwords"], ["bulk-delete", "Delete…", "danger"]])}
-    <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("students", list.map((x) => x.id))}</th><th>Group</th><th class="num">No.</th><th>Name</th><th>Status</th><th>Login</th><th></th></tr></thead><tbody>
-    ${list.map((s) => `<tr class="${SEL.students.has(s.id) ? "selected" : ""}"><td class="chk">${selBox("students", s.id)}</td><td>${esc(s.group_code)}</td><td class="num">${s.no}</td><td><b>${esc(s.last_name)} ${esc(s.first_name)}</b><small class="muted block">${esc(s.middle_name || "")}</small></td>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("students", list.map((x) => x.id))}</th><th>Group</th><th class="num">No.</th><th>Student ID</th><th>Name</th><th>Status</th><th>Login</th><th></th></tr></thead><tbody>
+    ${list.map((s) => `<tr class="${SEL.students.has(s.id) ? "selected" : ""}"><td class="chk">${selBox("students", s.id)}</td><td>${esc(s.group_code)}</td><td class="num">${s.no}</td><td>${s.ptu_id ? `<code>${esc(s.ptu_id)}</code>` : `<span class="muted">—</span>`}</td><td><b>${esc(s.last_name)} ${esc(s.first_name)}</b><small class="muted block">${esc(s.middle_name || "")}</small></td>
       <td>${s.status === "Active" ? `<span class="chip flag-ok">Active</span>` : `<span class="chip flag-none">${esc(s.status)}</span>`}</td>
       <td>${login.get(s.id) ? `<code>${esc(login.get(s.id))}</code>` : `<span class="muted">none</span>`}</td>
       <td class="row-btns"><button class="btn sm" data-admin="edit-student" data-id="${esc(s.id)}">Edit</button>
@@ -443,6 +445,8 @@ function studentForm(id) {
     <label>Last name<input name="last_name" required value="${esc(s.last_name || "")}"></label>
     <label>First name<input name="first_name" required value="${esc(s.first_name || "")}"></label>
     <label>Middle name<input name="middle_name" value="${esc(s.middle_name || "")}"></label>
+    <div class="f2"><label>Student ID <small class="muted">(becomes the login)</small><input name="ptu_id" value="${esc(s.ptu_id || "")}" placeholder="e.g. U000132" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*"></label>
+    <label>E-mail <small class="muted">(for lesson alerts)</small><input name="email" type="email" value="${esc(emailOf("student", id))}"></label></div>
     <label>Status<select name="status">${["Active", "Transferred out", "Withdrawn", "Suspended", "On leave"].map((x) => opt(x, x, x === s.status)).join("")}</select></label>
     <label>Notes<textarea name="notes" rows="2">${esc(s.notes || "")}</textarea></label>`,
     id ? `<button type="button" class="btn danger" data-admin="delete-student" data-id="${esc(id)}">Delete student</button>` : "");
@@ -454,11 +458,11 @@ function teachersPage() {
   const login = new Map(A.profiles.filter((p) => p.teacher_id).map((p) => [p.teacher_id, p.username]));
   return page("Teachers", `${A.teachers.length} teachers`, `<button class="btn primary" data-admin="edit-teacher" data-id="">+ Add teacher</button>`, `
   <section class="card">${bulkBar("teachers", [["bulk-t-logins", "New passwords"], ["bulk-t-delete", "Delete…", "danger"]])}
-  <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("teachers", A.teachers.map((t) => t.id))}</th><th>Name</th><th>Groups</th><th>Subjects they record</th><th>Login</th><th></th></tr></thead><tbody>
+  <div class="table-wrap"><table class="tbl"><thead><tr><th class="chk">${selAll("teachers", A.teachers.map((t) => t.id))}</th><th>Name</th><th>E-mail</th><th>Groups</th><th>Subjects they record</th><th>Login</th><th></th></tr></thead><tbody>
   ${[...A.teachers].sort((a, b) => a.name.localeCompare(b.name)).map((t) => {
     const mods = A.moduleTeachers.filter((x) => x.teacher_id === t.id).map((x) => x.module_id);
     const grps = A.groupTeachers.filter((x) => x.teacher_id === t.id).map((x) => A.groups.find((g) => g.id === x.group_id)).filter(Boolean);
-    return `<tr class="${SEL.teachers.has(t.id) ? "selected" : ""}"><td class="chk">${selBox("teachers", t.id)}</td><td><b>${esc(t.name)}</b></td><td>${esc(grps.map((g) => g.code || g.short).join(", "))}</td><td><small>${esc(mods.join(", ")) || "—"}</small></td>
+    return `<tr class="${SEL.teachers.has(t.id) ? "selected" : ""}"><td class="chk">${selBox("teachers", t.id)}</td><td><b>${esc(t.name)}</b></td><td><small>${esc(emailOf("teacher", t.id)) || `<span class="muted">none</span>`}</small></td><td>${esc(grps.map((g) => g.code || g.short).join(", "))}</td><td><small>${esc(mods.join(", ")) || "—"}</small></td>
       <td>${login.get(t.id) ? `<code>${esc(login.get(t.id))}</code>` : `<span class="muted">none</span>`}</td>
       <td class="row-btns"><button class="btn sm" data-admin="edit-teacher" data-id="${esc(t.id)}">Edit</button>
       ${login.get(t.id) ? `<button class="btn sm" data-admin="reset-pw" data-user="${esc(login.get(t.id))}">New password</button>` : `<button class="btn sm" data-admin="create-login" data-kind="teacher" data-id="${esc(t.id)}">Create login</button>`}</td></tr>`;
@@ -473,6 +477,7 @@ function teacherForm(id) {
     <input type="hidden" name="id" value="${esc(id || "")}">
     <label>Full name<input name="name" required value="${esc(t.name || "")}"></label>
     ${id ? "" : `<label>Username<input name="username" pattern="[a-z0-9][a-z0-9._\\-]*" placeholder="e.g. a.karimova" required></label>`}
+    <label>E-mail <small class="muted">(for lesson alerts)</small><input name="email" type="email" value="${esc(emailOf("teacher", id))}"></label>
     <label>Timetable IDs <small class="muted">(from the timetable file, comma separated)</small><input name="lecturer_ids" value="${esc((t.lecturer_ids || []).join(", "))}"></label>
     <fieldset><legend>Records attendance for</legend><div class="checks">${A.modules.map((m) => `<label><input type="checkbox" name="mod" value="${esc(m.id)}" ${mods.has(m.id) ? "checked" : ""}> ${esc(m.id)}</label>`).join("")}</div></fieldset>
     <fieldset><legend>Sees the timetable of</legend><div class="checks">${A.groups.map((g) => `<label><input type="checkbox" name="grp" value="${esc(g.id)}" ${grps.has(g.id) ? "checked" : ""}> ${esc(g.code || g.short + " " + g.name)}</label>`).join("")}</div></fieldset>`,
@@ -667,6 +672,140 @@ function contentClick(a, b) {  // returns true when handled
   return false;
 }
 
+// ------------------------------------------------------------------ Student IDs (login = Student ID)
+let IDS = null;     // { file, rows: [{name, sid, email, sheet, cands, pick}], result }
+const nameKey = (s) => String(s || "").normalize("NFKD").toLowerCase().replace(/[‘’ʻʼ`´'ʹ′]/g, "").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean).sort().join("");
+function lev(a, b) {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[b.length];
+}
+const cellText = (v) => String(v && typeof v === "object" ? (v.text ?? v.result ?? (v.richText || []).map((r) => r.text).join("") ?? "") : (v ?? "")).trim();
+function parseStudentList(wb) {
+  const found = new Map();
+  wb.eachSheet((ws) => {
+    const rows = sheetRows(ws);
+    const hi = rows.slice(0, 6).findIndex((r) => r.some((c) => /^student id$/i.test(cellText(c))) && r.some((c) => /^f\.?\s?i\.?\s?sh/i.test(cellText(c))));
+    if (hi < 0) return;
+    const h = rows[hi].map(cellText), ni = h.findIndex((x) => /^f\.?\s?i\.?\s?sh/i.test(x)), si = h.findIndex((x) => /^student id$/i.test(x)), ei = h.findIndex((x) => /^e-?mail$/i.test(x));
+    for (const r of rows.slice(hi + 1)) {
+      const name = cellText(r[ni]).replace(/\s+/g, " "), sid = cellText(r[si]);
+      if (!name || !/^[A-Za-z0-9][A-Za-z0-9._-]{2,24}$/.test(sid) || found.has(sid.toLowerCase())) continue;
+      found.set(sid.toLowerCase(), { name, sid, email: ei >= 0 ? cellText(r[ei]) : "", sheet: ws.name });
+    }
+  });
+  return [...found.values()];
+}
+function matchStudents(list) {
+  const keyOf = (s) => nameKey(`${s.last_name} ${s.first_name} ${s.middle_name || ""}`);
+  const db = A.students.map((s) => ({ s, k: keyOf(s) }));
+  const taken = new Set();
+  const rows = list.map((x) => ({ ...x, k: nameKey(x.name), cands: [], pick: "" }));
+  for (const r of rows) { // exact name first
+    const c = db.filter((d) => d.k === r.k && !taken.has(d.s.id)).map((d) => d.s.id);
+    r.cands = c; if (c.length === 1) { r.pick = c[0]; taken.add(c[0]); }
+  }
+  for (const r of rows) { // then a close spelling (one or two letters different), only when it is the single best choice
+    if (r.pick) continue;
+    const sc = db.filter((d) => !taken.has(d.s.id)).map((d) => [lev(r.k, d.k), d.s.id]).filter(([d]) => d <= 3).sort((a, b) => a[0] - b[0]);
+    if (sc.length && (sc.length === 1 || sc[0][0] < sc[1][0])) { r.pick = sc[0][1]; r.close = true; taken.add(sc[0][1]); }
+  }
+  for (const r of rows) if (!r.pick && r.cands.length > 1) { r.pick = r.cands.find((id) => !taken.has(id)) || ""; if (r.pick) taken.add(r.pick); r.dup = true; }
+  return rows;
+}
+function idsPage() {
+  const loginOf = (id) => A.profiles.find((p) => p.student_id === id)?.username || "";
+  const withId = A.students.filter((s) => s.ptu_id).length;
+  const head = `<section class="card"><h3>Use the university Student ID as the login</h3>
+    <p>Upload the university's student list (Excel, with the columns <b>F.I.Sh</b>, <b>Student ID</b> and <b>Email</b>). The portal matches each person by name, saves their Student ID and e-mail, and changes their login to the Student ID. <b>Passwords stay the same.</b></p>
+    <p class="muted small">${withId} of ${A.students.length} students already have a Student ID.</p>
+    <label class="btn primary">Choose the student list<input type="file" accept=".xlsx" data-admin-ids hidden></label></section>`;
+  if (IDS?.result) return page("Student IDs", "", "", head + `<section class="card state-ok" role="status"><h3>Done</h3><p>${IDS.result.done} students updated, ${IDS.result.renamed} logins changed to the Student ID.</p>
+    ${IDS.result.errors.length ? `<p><b>${IDS.result.errors.length} need attention:</b></p><ul>${IDS.result.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
+    <div class="row-btns"><button class="btn primary" data-admin="ids-csv">Download the new login list (CSV)</button></div>
+    <p class="muted small">The list has the new usernames. Passwords are not in it: students keep their current password, or use "New passwords" on the Students page.</p></section>`);
+  if (!IDS?.rows) return page("Student IDs", "Login = Student ID", "", head);
+  const rows = IDS.rows, unmatched = rows.filter((r) => !r.pick), used = new Set(rows.map((r) => r.pick).filter(Boolean));
+  const left = A.students.filter((s) => !used.has(s.id));
+  const label = (s) => `${s.group_code} · ${s.last_name} ${s.first_name} ${s.middle_name || ""}`.trim();
+  return page("Student IDs", `${rows.length} students in ${esc(IDS.file)}`, "", head + `<section class="card">
+    <p><b>${rows.length - unmatched.length}</b> matched${unmatched.length ? `, <b>${unmatched.length}</b> need a choice below` : ""}.${rows.some((r) => r.close) ? " Rows marked <span class=\"chip flag-warn\">check</span> matched a slightly different spelling." : ""}</p>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>Name in the list</th><th>Student ID</th><th>E-mail</th><th>Student in the portal</th><th>Login after</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr class="${r.pick ? "" : "selected"}"><td>${esc(r.name)}${r.close ? ` <span class="chip flag-warn">check</span>` : ""}${r.dup ? ` <span class="chip flag-warn">duplicate</span>` : ""}</td><td><code>${esc(r.sid)}</code></td><td><small>${esc(r.email)}</small></td>
+      <td><select data-ids-pick="${i}" aria-label="Student for ${esc(r.name)}">${opt("", "— skip —", !r.pick)}${(r.pick ? [A.students.find((s) => s.id === r.pick)] : []).concat(left).filter(Boolean).map((s) => opt(s.id, label(s), s.id === r.pick)).join("")}</select></td>
+      <td>${r.pick ? `<code>${esc(r.sid.toLowerCase())}</code>${loginOf(r.pick) && loginOf(r.pick) !== r.sid.toLowerCase() ? ` <small class="muted">was ${esc(loginOf(r.pick))}</small>` : ""}` : ""}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${left.length ? `<details><summary>${left.length} students in the portal are not in the list (they keep their old login)</summary><ul>${left.map((s) => `<li>${esc(label(s))} <small class="muted">${esc(s.status)}</small></li>`).join("")}</ul></details>` : ""}
+    <div class="row-btns"><button class="btn primary" data-admin="ids-apply">Save Student IDs and change logins</button><button class="btn" data-admin="ids-cancel">Cancel</button></div></section>`);
+}
+async function idsFile(input) {
+  const file = input.files[0]; if (!file) return;
+  try {
+    const list = parseStudentList(await readWorkbook(await file.arrayBuffer()));
+    if (!list.length) throw new Error("I couldn't find a table with the columns F.I.Sh and Student ID in that file.");
+    IDS = { file: file.name, rows: matchStudents(list) };
+  } catch (e) { IDS = null; C.toast(e.message, true); }
+  input.value = ""; C.render();
+}
+async function idsApply(btn) {
+  btn.disabled = true; const sb = getClient(); const res = { done: 0, renamed: 0, errors: [], csv: [["Role", "Username", "Name", "Student ID", "E-mail"]] };
+  const picks = IDS.rows.filter((r) => r.pick); let n = 0;
+  for (const r of picks) {
+    btn.textContent = `Saving ${++n} of ${picks.length}…`;
+    try {
+      const st = A.students.find((x) => x.id === r.pick), u = r.sid.toLowerCase();
+      await q(sb.from("students").update({ ptu_id: r.sid }).eq("id", st.id));
+      if (r.email) await setContact(sb, "student", st.id, r.email);
+      const prof = A.profiles.find((p) => p.student_id === st.id);
+      if (prof && prof.username !== u) { await rpc("admin_rename_login", { p_old: prof.username, p_new: u }); res.renamed++; }
+      res.csv.push(["student", prof ? u : "(no login yet)", `${st.last_name} ${st.first_name}`, r.sid, r.email]);
+      res.done++;
+    } catch (e) { res.errors.push(`${r.name} (${r.sid}): ${e.message}`); }
+  }
+  try { await logEdit(`Student IDs: ${res.done} saved, ${res.renamed} logins renamed`); } catch { /* log only */ }
+  IDS = { result: res }; A = null; C.render();
+}
+
+// ------------------------------------------------------------------ E-mail alerts
+let MAIL = null;    // { s: settings, log: [] }
+async function loadMail() {
+  const sb = getClient();
+  await sb.rpc("refresh_mail_log");
+  const [s, log] = await Promise.all([rpc("get_mail_settings", {}), sb.from("mail_log").select("*").order("at", { ascending: false }).limit(25).then((r) => r.data || [])]);
+  MAIL = { s, log };
+}
+function mailPage() {
+  if (!MAIL) { loadMail().then(() => C.render()).catch((e) => { MAIL = { error: e.message }; C.render(); }); return page("E-mail alerts", "", "", `<section class="card"><p class="muted">Loading…</p></section>`); }
+  if (MAIL.error) { const e = MAIL.error; MAIL = null; return page("E-mail alerts", "", "", `<section class="card state-error" role="alert"><h3>E-mail settings didn't load</h3><p>${esc(e)}</p><p class="muted">Run update-7.sql in Supabase first (see the README).</p></section>`); }
+  const s = MAIL.s, ck = (k, label) => `<label class="check"><input type="checkbox" name="${k}" ${s[k] ? "checked" : ""}> ${label}</label>`;
+  return page("E-mail alerts", "Tell students and staff by e-mail when a lesson is moved", "", `
+  <section class="card"><form data-admin-form="save-mail" class="form" id="mail-form">
+    ${ck("enabled", "<b>Send e-mails when a lesson is moved or put back</b>")}
+    <div class="f2"><label>Brevo API key <small class="muted">${s.has_key ? "(saved; type a new one to replace it)" : "(not saved yet)"}</small><input name="api_key" type="password" autocomplete="off" placeholder="${s.has_key ? "••••••••••••" : "xkeysib-…"}"></label>
+    <label>Website address in the e-mail<input name="site_url" value="${esc(s.site_url || location.origin + location.pathname)}"></label></div>
+    <div class="f2"><label>Sender e-mail <small class="muted">(must be verified in Brevo)</small><input name="sender_email" type="email" value="${esc(s.sender_email || "")}" placeholder="academic@pharmatechuni.uz"></label>
+    <label>Sender name<input name="sender_name" value="${esc(s.sender_name || "PTU Portal")}"></label></div>
+    <fieldset><legend>Who gets the e-mail</legend>
+      ${ck("notify_students", `Students of that group <small class="muted">(${s.students_with_email} students have an e-mail saved)</small>`)}
+      ${ck("notify_group_teachers", "Teachers of that lesson and group")}
+      ${ck("notify_all_teachers", `Every teacher <small class="muted">(${s.teachers_with_email} teachers have an e-mail saved)</small>`)}
+      <label>Extra addresses <small class="muted">(for example the Academic Office, separated by commas)</small><input name="extra_recipients" value="${esc(s.extra_recipients || "")}"></label></fieldset>
+    <div class="row-btns"><button class="btn primary" type="submit">Save e-mail settings</button></div></form></section>
+  <section class="card"><h3>Try it</h3><div class="toolbar"><input type="email" id="mail-test-to" placeholder="your e-mail address" aria-label="Send a test e-mail to"><button class="btn" data-admin="mail-test">Send a test e-mail</button></div>
+    <p class="muted small">Save the settings first, and switch the alerts on. The test goes only to the address you type.</p></section>
+  <section class="card"><div class="card-h"><h3>Latest e-mails</h3><button class="btn sm" data-admin="mail-refresh">Refresh</button></div>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th class="num">People</th><th>Result</th></tr></thead><tbody>
+    ${MAIL.log.map((l) => `<tr><td>${esc(new Date(l.at).toLocaleString())}</td><td>${esc(l.subject || l.kind)}</td><td class="num">${l.recipients}</td><td><span class="chip ${l.status === "sent" ? "flag-ok" : l.status === "failed" ? "flag-risk" : "flag-none"}">${esc(l.status)}</span>${l.detail ? ` <small class="muted">${esc(l.detail)}</small>` : ""}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">Nothing sent yet.</td></tr>`}
+    </tbody></table></div></section>
+  <section class="card"><h3>Set up Brevo (free, 300 e-mails a day)</h3><ol>
+    <li>Create a free account at <b>brevo.com</b>.</li>
+    <li>Go to <b>Senders, domains &amp; dedicated IPs → Senders → Add a sender</b>, enter the address the e-mails should come from and confirm the e-mail Brevo sends you.</li>
+    <li>Go to <b>SMTP &amp; API → API keys → Generate a new API key</b> and paste it above.</li>
+    <li>Switch the alerts on, save, then send a test e-mail to yourself.</li></ol>
+    <p class="muted small">Free plan: 300 e-mails a day (about 12 lessons with 25 recipients). Students' and teachers' addresses are kept private: only administrators can read them, and every person receives their own copy.</p></section>`);
+}
+
 // ------------------------------------------------------------------ activity
 function activityPage() {
   return page("Activity", "Imports, OneDrive syncs and admin changes", "", `
@@ -709,7 +848,15 @@ function showPassword(user, pw) {
 }
 
 
-const uStudent = (code, no) => `${String(code).toLowerCase()}-${String(no).padStart(2, "0")}`;
+// A student's login is their Student ID (e.g. u000132); group-number (308-01) only when no Student ID is known yet.
+const uStudent = (st) => (st.ptu_id ? String(st.ptu_id).trim().toLowerCase() : `${String(st.group_code).toLowerCase()}-${String(st.no).padStart(2, "0")}`);
+const emailOf = (kind, ref) => A.contacts.find((c) => c.kind === kind && c.ref === ref)?.email || "";
+async function setContact(sb, kind, ref, email) {
+  email = (email || "").trim();
+  if (!email) return q(sb.from("contacts").delete().eq("kind", kind).eq("ref", ref));
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error(`"${email}" is not an e-mail address`);
+  return q(sb.from("contacts").upsert({ kind, ref, email }));
+}
 function confirmDialog(title, body, action, label, extra = "") {
   openDialog(`<form class="form" data-admin-form="${action}"><h3>${esc(title)}</h3>${body}${extra}
     <div class="row-btns end"><span class="grow"></span><button type="button" class="btn ghost" data-admin="close">Keep everything</button><button class="btn danger" type="submit">${esc(label)}</button></div></form>`);
@@ -730,6 +877,15 @@ async function onClick(e) {
   const a = b.dataset.admin;
   const sb = getClient();
   if (SC && contentClick(a, b)) return;
+  if (a === "ids-cancel") { IDS = null; return C.render(); }
+  if (a === "ids-apply") return idsApply(b);
+  if (a === "ids-csv") return downloadCsv(`ptu-student-logins-${Date.now()}.csv`, IDS.result.csv);
+  if (a === "mail-refresh") { MAIL = null; return C.render(); }
+  if (a === "mail-test") {
+    const to = document.getElementById("mail-test-to").value; b.disabled = true;
+    try { await rpc("send_test_mail", { p_to: to }); C.toast("Test e-mail sent. Check the list below in a minute."); } catch (x) { C.toast(x.message, true); }
+    b.disabled = false; return;
+  }
   if (a === "content-reset") return confirmDialog("Reset the sign-in page?", "<p>The original words, colours and photo come back for everyone.</p>", "do-content-reset", "Reset sign-in page");
   try {
     if (a === "close") return closeDialog();
@@ -759,8 +915,8 @@ async function onClick(e) {
         const st = A.students.find((x) => x.id === id); if (!st) continue;
         const prof = A.profiles.find((p) => p.student_id === id); const pw = newPassword();
         if (prof) await rpc("admin_set_password", { p_username: prof.username, p_password: pw });
-        else await rpc("admin_upsert_login", { p_username: uStudent(st.group_code, st.no), p_password: pw, p_role: "student", p_student: id, p_teacher: null, p_display: `${st.last_name} ${st.first_name}`, p_reset: true });
-        out.push(["student", prof?.username || uStudent(st.group_code, st.no), pw, `${st.last_name} ${st.first_name}`]);
+        else await rpc("admin_upsert_login", { p_username: uStudent(st), p_password: pw, p_role: "student", p_student: id, p_teacher: null, p_display: `${st.last_name} ${st.first_name}`, p_reset: true });
+        out.push(["student", prof?.username || uStudent(st), pw, `${st.last_name} ${st.first_name}`]);
       }
       downloadCsv(`ptu-passwords-${Date.now()}.csv`, [["Role", "Username", "Password", "Name"], ...out]);
       C.toast(`${out.length} passwords set; the list has been downloaded`); A = null; return C.render();
@@ -808,7 +964,7 @@ async function onClick(e) {
       const pw = newPassword();
       if (b.dataset.kind === "student") {
         const s = A.students.find((x) => x.id === b.dataset.id);
-        const u = `${s.group_code.toLowerCase()}-${String(s.no).padStart(2, "0")}`;
+        const u = uStudent(s);
         await rpc("admin_upsert_login", { p_username: u, p_password: pw, p_role: "student", p_student: s.id, p_teacher: null, p_display: `${s.last_name} ${s.first_name}`, p_reset: true });
         showPassword(u, pw);
       } else {
@@ -866,14 +1022,16 @@ async function onSubmit(e) {
   const btn = f.querySelector("button[type=submit]"); if (btn) btn.disabled = true;
   try {
     if (a === "save-student") {
-      const row = { first_name: v.first_name.trim(), last_name: v.last_name.trim(), middle_name: v.middle_name?.trim() || null, status: v.status, notes: v.notes || null };
+      const row = { first_name: v.first_name.trim(), last_name: v.last_name.trim(), middle_name: v.middle_name?.trim() || null, status: v.status, notes: v.notes || null, ptu_id: v.ptu_id?.trim() || null };
       if (v.id) await q(sb.from("students").update(row).eq("id", v.id));
       else {
         const g = A.groups.find((x) => x.code === v.group_code);
         const id = `${v.group_code}|${Number(v.no)}`;
         if (A.students.some((s) => s.id === id)) throw new Error(`Group ${v.group_code} already has a student No. ${v.no}`);
         await q(sb.from("students").insert({ ...row, id, group_code: v.group_code, group_id: g.id, no: Number(v.no), programme: g.programme }));
+        v.id = id;
       }
+      await setContact(sb, "student", v.id, v.email);
       await logEdit(`${v.id ? "Edited" : "Added"} student ${v.last_name} ${v.first_name}`);
     } else if (a === "save-teacher") {
       const ids = v.lecturer_ids.split(",").map((x) => x.trim()).filter(Boolean);
@@ -881,6 +1039,7 @@ async function onSubmit(e) {
       if (!v.id && A.teachers.some((t) => t.id === id)) throw new Error("That username is taken");
       if (!ids.length) ids.push(id); // a timetable id is needed to put them on lessons
       await q(sb.from("teachers").upsert({ id, name: v.name.trim(), lecturer_ids: ids }));
+      await setContact(sb, "teacher", id, v.email);
       const mods = [...f.querySelectorAll("input[name=mod]:checked")].map((x) => x.value);
       const grps = [...f.querySelectorAll("input[name=grp]:checked")].map((x) => x.value);
       await q(sb.from("module_teachers").delete().eq("teacher_id", id));
@@ -905,6 +1064,10 @@ async function onSubmit(e) {
       const c = siteContent(SC); const imgs = c.blocks.reduce((n, x) => n + (x.src?.length || 0) + (x.logoImg?.length || 0), 0) + c.bg.length;
       if (imgs > 1800000) throw new Error("The images together are too big. Remove one or use smaller images.");
       await setSiteContent(c); SC = c; C.S.site = c; await logEdit("Changed the sign-in page"); C.toast("Saved. The sign-in page is updated for everyone.");
+    } else if (a === "save-mail") {
+      const f2 = new FormData(f), on = (k) => f2.get(k) === "on";
+      await rpc("set_mail_settings", { p: { enabled: on("enabled"), api_key: f2.get("api_key") || "", sender_email: f2.get("sender_email"), sender_name: f2.get("sender_name"), notify_students: on("notify_students"), notify_group_teachers: on("notify_group_teachers"), notify_all_teachers: on("notify_all_teachers"), extra_recipients: f2.get("extra_recipients"), site_url: f2.get("site_url") } });
+      MAIL = null; await logEdit("Changed the e-mail alert settings"); C.toast("Saved");
     } else if (a === "save-settings") {
       let mapping; try { mapping = JSON.parse(v.mapping); } catch (x) { throw new Error("The mapping is not valid JSON: " + x.message); }
       const pctv = (x) => Number(x) / 100;
@@ -972,6 +1135,8 @@ function onChange(e) {
   if (el.dataset.sel) { SEL[el.dataset.sel][el.checked ? "add" : "delete"](el.value); return C.render(); }
   if (el.dataset.selAll) { const ids = el.dataset.ids ? el.dataset.ids.split("\n") : []; ids.forEach((i) => SEL[el.dataset.selAll][el.checked ? "add" : "delete"](i)); return C.render(); }
   if (el.dataset.adminFile) return handleFile(el);
+  if ("adminIds" in el.dataset) return idsFile(el);
+  if (el.dataset.idsPick !== undefined && IDS?.rows) { IDS.rows[Number(el.dataset.idsPick)].pick = el.value; IDS.rows[Number(el.dataset.idsPick)].close = false; return C.render(); }
   if ("adminBg" in el.dataset) { const file = el.files[0]; if (!file) return; return shrinkImage(file).then((d) => { SC.bg = d; C.render(); }).catch((x) => C.toast(x.message, true)); }
   if ("adminImg" in el.dataset) { const file = el.files[0]; if (!file) return; return shrinkImage(file, el.dataset.k === "logoImg" ? 300 : 900, true).then((d) => { SC.blocks.find((x) => x.id === el.dataset.b)[el.dataset.k] = d; C.render(); }).catch((x) => C.toast(x.message, true)); }
   if (SC && el.closest("#content-form") && (el.dataset.b || el.dataset.g) && (el.tagName === "SELECT" || el.type === "checkbox")) return editField(el);

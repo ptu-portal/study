@@ -85,5 +85,46 @@ with psycopg.connect(dsn) as conn:
         check("anonymous cannot change the sign-in page", True)
     check("service role can change the sign-in page", q("select portal.set_site_content('{}'::jsonb)", role="service_role") is not None)
 
+    # --- e-mail alerts (Brevo through pg_net; a stub net.http_post records the calls) ---
+    with conn.transaction(force_rollback=True):
+        with conn.cursor() as c:
+            c.execute("select id, group_id, (current_date + 7 - extract(isodow from current_date)::int + 3)::date from portal.lessons where not hidden and lecturer_ids && (select lecturer_ids from portal.teachers where id = %s) order by date limit 1", (tea_id,))
+            lid, lgroup, ldate = c.fetchone()
+            c.execute("insert into portal.contacts select 'student', id, 'stu' || no || '@example.org' from portal.students where group_id = %s and status = 'Active' on conflict do nothing", (lgroup,))
+            c.execute("insert into portal.contacts select 'teacher', id, id || '@example.org' from portal.teachers on conflict do nothing")
+            c.execute("select c.email from portal.contacts c join portal.students s on s.id = c.ref where c.kind = 'student' and s.group_id = %s and s.status = 'Active'", (lgroup,))
+            grp_mails = {r[0] for r in c.fetchall()}
+            c.execute("update portal.mail_settings set enabled = true, api_key = 'xkey-secret', sender_email = 'portal@example.org', extra_recipients = 'office@example.org'")
+            c.execute("delete from net.calls")
+            as_user(c, tea)
+            c.execute("select start_min, room from portal.lesson_move_options(%s, %s) limit 1", (lid, ldate))
+            start, room = c.fetchone()
+            c.execute("select portal.move_lesson(%s, %s, %s, %s, %s)", (lid, ldate, start, room, "test move"))
+            try:
+                c.execute("savepoint t"); c.execute("select count(*) from portal.mail_settings"); check("teacher cannot read mail settings table", c.fetchone()[0] == 0)
+            except psycopg.Error:
+                c.execute("rollback to savepoint t"); check("teacher cannot read mail settings table", True)
+            c.execute("select count(*) from portal.contacts"); check("teacher cannot read e-mail addresses", c.fetchone()[0] == 0)
+            try:
+                c.execute("savepoint s"); c.execute("select portal.get_mail_settings()"); check("teacher cannot read mail settings", False)
+            except psycopg.Error:
+                c.execute("rollback to savepoint s"); check("teacher cannot read mail settings", True)
+            c.execute("reset role")
+            c.execute("select url, body, headers from net.calls")
+            calls = c.fetchall()
+            check("moving a lesson queues an e-mail", len(calls) >= 1 and calls[0][0] == "https://api.brevo.com/v3/smtp/email")
+            body = calls[0][1] if calls else {}
+            tos = [v["to"][0]["email"] for call in calls for v in call[1]["messageVersions"]]
+            check("e-mail goes to the group's students", len(grp_mails) > 0 and grp_mails <= set(tos))
+            check("e-mail goes to every teacher and the office", any(t.endswith("@example.org") and not t.startswith("stu") for t in tos) and "office@example.org" in tos)
+            check("every recipient gets a private copy", all(len(v["to"]) == 1 for call in calls for v in call[1]["messageVersions"]))
+            check("API key is sent as a header, not in the body", "xkey-secret" not in json.dumps(body) and calls[0][2].get("api-key") == "xkey-secret")
+            as_user(c, stu)
+            c.execute("select count(*) from portal.mail_log"); check("student cannot read the mail log", c.fetchone()[0] == 0)
+            c.execute("reset role")
+            c.execute("update portal.mail_settings set enabled = false"); c.execute("delete from net.calls")
+            as_user(c, tea); c.execute("select portal.undo_move_lesson(%s)", (lid,)); c.execute("reset role")
+            c.execute("select count(*) from net.calls"); check("no e-mail when alerts are switched off", c.fetchone()[0] == 0)
+
 print(f"\n{'ALL PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

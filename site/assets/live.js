@@ -32,7 +32,7 @@ export const SITE_DEFAULTS = {
       { icon: "lock", text: "Only you, your teachers and the Academic Office can see your attendance", show: true }] },
   ],
   color: "#145a47", accent: "#c98a12", bg: "", tint: 70, bgDx: 0, bgDy: 0, bgZoom: 100, valign: "middle",
-  formTitle: "Sign in", hint: "Students sign in with their group and number (for example 308-01). Your login details come from the Academic Office.",
+  formTitle: "Sign in", hint: "Students sign in with their Student ID (for example U000132). Your login details come from the Academic Office.",
 };
 const HEX = /^#[0-9a-f]{6}$/i, IMG = /^data:image\/(jpeg|png|webp);base64,/;
 const num = (v, lo, hi, d) => (v !== "" && v != null && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);

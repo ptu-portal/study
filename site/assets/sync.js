@@ -149,11 +149,12 @@ export async function applyPlan(sb, plan, { createLogins = true, onProgress = ()
     void dom;
     const have = new Set((await all(sb, "profiles", "username")).map((p) => p.username));
     const haveFor = new Set((await all(sb, "profiles", "student_id,teacher_id")).flatMap((p) => [p.student_id, p.teacher_id]).filter(Boolean));
+    const ids = new Map((await all(sb, "students", "id,ptu_id")).filter((x) => x.ptu_id).map((x) => [x.id, x.ptu_id]));
     const todo = [];
     for (const t of ds.teachers || []) if (!haveFor.has(t.id)) todo.push({ username: t.id, role: "teacher", teacher: t.id, name: t.name });
     for (const s of ds.students || []) {
       if (s.status !== "Active" || !s.group_id || haveFor.has(s.id)) continue;
-      let u = `${String(s.group_code).toLowerCase()}-${String(s.no).padStart(2, "0")}`;
+      let u = (ids.get(s.id) || `${String(s.group_code).toLowerCase()}-${String(s.no).padStart(2, "0")}`).toLowerCase(); // Student ID when known
       if (have.has(u)) u = `${u}x`;
       todo.push({ username: u, role: "student", student: s.id, name: `${s.last_name || ""} ${s.first_name || ""}`.trim() });
     }

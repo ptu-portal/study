@@ -261,7 +261,7 @@ function renderLogin(err = "") {
       <form id="login-form" autocomplete="on" novalidate>
         <h1>${esc(sc.formTitle || "Sign in")}</h1>
         <p class="muted">${esc(S.meta?.semester || "")}</p>
-        <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="e.g. 308-01 or n.eshbekova"></label>
+        <label>Username<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="Student ID (e.g. U000132) or teacher login"></label>
         <label>Password<span class="pw"><input name="password" type="password" autocomplete="current-password" required placeholder="xxxx-xxxx-xxxx"><button type="button" class="link" data-action="toggle-pw">Show</button></span></label>
         <label class="check"><input type="checkbox" name="remember"> Keep me signed in on this device</label>
         <div class="err" role="alert">${esc(err)}</div>

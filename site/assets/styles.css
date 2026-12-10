@@ -687,3 +687,5 @@ div.link-row { cursor: default; }
 
 .nudge summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .hero-bg { transform-origin: center; }
+
+.state-ok { border-left: 4px solid var(--brand); }
