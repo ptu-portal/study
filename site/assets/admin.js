@@ -715,6 +715,7 @@ function matchStudents(list) {
   return rows;
 }
 function idsPage() {
+  if (!hasV7()) return page("Student IDs", "", "", `<section class="card state-error" role="alert"><h3>One database update is missing</h3><p>Run <b>update-7.sql</b> in the Supabase SQL Editor first (New query, paste, Run), then reload this page.</p></section>`);
   const loginOf = (id) => A.profiles.find((p) => p.student_id === id)?.username || "";
   const withId = A.students.filter((s) => s.ptu_id).length;
   const head = `<section class="card"><h3>Use the university Student ID as the login</h3>
@@ -851,7 +852,9 @@ function showPassword(user, pw) {
 // A student's login is their Student ID (e.g. u000132); group-number (308-01) only when no Student ID is known yet.
 const uStudent = (st) => (st.ptu_id ? String(st.ptu_id).trim().toLowerCase() : `${String(st.group_code).toLowerCase()}-${String(st.no).padStart(2, "0")}`);
 const emailOf = (kind, ref) => A.contacts.find((c) => c.kind === kind && c.ref === ref)?.email || "";
+const hasV7 = () => !A.students.length || "ptu_id" in A.students[0];   // false until update-7.sql has been run
 async function setContact(sb, kind, ref, email) {
+  if (!hasV7()) return;
   email = (email || "").trim();
   if (!email) return q(sb.from("contacts").delete().eq("kind", kind).eq("ref", ref));
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error(`"${email}" is not an e-mail address`);
@@ -1022,7 +1025,8 @@ async function onSubmit(e) {
   const btn = f.querySelector("button[type=submit]"); if (btn) btn.disabled = true;
   try {
     if (a === "save-student") {
-      const row = { first_name: v.first_name.trim(), last_name: v.last_name.trim(), middle_name: v.middle_name?.trim() || null, status: v.status, notes: v.notes || null, ptu_id: v.ptu_id?.trim() || null };
+      const row = { first_name: v.first_name.trim(), last_name: v.last_name.trim(), middle_name: v.middle_name?.trim() || null, status: v.status, notes: v.notes || null };
+      if (hasV7()) row.ptu_id = v.ptu_id?.trim() || null;
       if (v.id) await q(sb.from("students").update(row).eq("id", v.id));
       else {
         const g = A.groups.find((x) => x.code === v.group_code);
