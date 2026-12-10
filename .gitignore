@@ -7,3 +7,4 @@ __pycache__/
 node_modules/
 site/data/u/
 site/data/meta.json
+.env
