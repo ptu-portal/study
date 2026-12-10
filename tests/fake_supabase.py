@@ -60,6 +60,16 @@ class H(SimpleHTTPRequestHandler):
         pass
 
     # -------------------------------------------------- helpers
+    def end_headers(self):  # real Supabase answers cross-origin requests (the site is served from another origin)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Expose-Headers", "Content-Range")
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(204); self.end_headers()
+
     def send_json(self, code, obj, headers=None):
         body = json.dumps(obj, default=str).encode()
         self.send_response(code)

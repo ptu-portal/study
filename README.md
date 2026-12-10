@@ -45,7 +45,7 @@ The repository can be public safely: it contains **no personal data and no passw
 5. **Authentication → Sign In / Providers → Email**: turn **off** "Allow new users to sign up" and "Confirm email". (Logins are created only from the Admin panel.)
 6. **Project Settings → API keys**: note the **Project URL**, the **anon / publishable** key (safe to publish) and the **service_role / secret** key (secret, only for the OneDrive sync).
 
-Already set up before these updates? Run each file in `supabase/migrations/` once, in order, in the SQL Editor: `002_…` (important security fix, teacher "Add a group", admin tools) , `003_move_lessons.sql` (moving lessons), `004_lessons_added_on_website.sql` (registers for extra or moved lessons; every teacher sees all timetable changes) and `005_site_content.sql` (Admin > Settings > Sign-in page). `schema.sql` already includes them for new projects.
+Already set up before these updates? Run each file in `supabase/migrations/` once, in order, in the SQL Editor: `002_…` (important security fix, teacher "Add a group", admin tools) , `003_move_lessons.sql` (moving lessons), `004_lessons_added_on_website.sql` (registers for extra or moved lessons; every teacher sees all timetable changes) `005_site_content.sql` (Admin > Settings > Sign-in page), `006_fix_site_content_permissions.sql` and `007_student_ids_and_email_alerts.sql` (Student ID logins, e-mail alerts). `schema.sql` already includes them for new projects.
 
 ### 2. Website (GitHub Pages)
 
@@ -122,3 +122,8 @@ sync/                      OneDrive two-way sync (runs in GitHub Actions)
 build/                     static-mode builder and mapping config
 tests/                     local Supabase and Microsoft Graph stand-ins
 ```
+
+
+## Installing on another PC
+
+See `docs/INSTALL-2ND-PC.md` (Windows: double-click `INSTALL.bat`). `tools/make-package.sh` builds the installation zip.
