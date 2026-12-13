@@ -32,5 +32,6 @@ jobs:
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
           MS_TENANT: ${{ vars.MS_TENANT || 'common' }}
+          MS_SCOPES: ${{ vars.MS_SCOPES }}
           ATTENDANCE_FILE: ${{ vars.ATTENDANCE_FILE }}
           TIMETABLE_FILE: ${{ vars.TIMETABLE_FILE }}

@@ -126,5 +126,24 @@ with psycopg.connect(dsn) as conn:
             as_user(c, tea); c.execute("select portal.undo_move_lesson(%s)", (lid,)); c.execute("reset role")
             c.execute("select count(*) from net.calls"); check("no e-mail when alerts are switched off", c.fetchone()[0] == 0)
 
+    # --- update 8: the Microsoft 365 provider queues one private row per person and never calls Brevo ---
+    with conn.transaction(force_rollback=True):
+        with conn.cursor() as c:
+            c.execute("insert into portal.contacts select 'teacher', id, id || '@example.org' from portal.teachers on conflict do nothing")
+            c.execute("update portal.mail_settings set enabled = true, provider = 'microsoft', api_key = 'xkey-secret', sender_email = 'x@example.org'")
+            c.execute("delete from net.calls"); c.execute("delete from portal.mail_outbox")
+            c.execute("select portal.send_mail('test', 'Hi', '<p>x</p>', '[{\"email\":\"a@example.org\"},{\"email\":\"b@example.org\"}]'::jsonb)")
+            c.execute("select count(*), count(distinct to_email) from portal.mail_outbox where status = 'pending'"); n = c.fetchone()
+            c.execute("select count(*) from net.calls"); calls = c.fetchone()[0]
+            c.execute("select status from portal.mail_log order by id desc limit 1"); st = c.fetchone()[0]
+            check("Microsoft provider queues one row per person, no Brevo call", n == (2, 2) and calls == 0 and st == "queued")
+            as_user(c, stu)
+            try:
+                c.execute("savepoint o"); c.execute("select count(*) from portal.mail_outbox"); check("student cannot read the outbox", c.fetchone()[0] == 0)
+            except psycopg.Error:
+                c.execute("rollback to savepoint o"); check("student cannot read the outbox", True)
+            c.execute("reset role")
+
 print(f"\n{'ALL PASSED' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)
+

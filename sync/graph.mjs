@@ -1,7 +1,8 @@
 // Minimal Microsoft Graph client for OneDrive / SharePoint Excel files (no extra dependencies).
 const GRAPH = process.env.GRAPH_BASE || "https://graph.microsoft.com/v1.0";
 const LOGIN = process.env.MS_LOGIN_BASE || "https://login.microsoftonline.com";
-export const SCOPE = "offline_access Files.ReadWrite.All";
+// Add Mail.Send (repo variable MS_SCOPES) to also send the alert e-mails from the signed-in mailbox.
+export const SCOPE = process.env.MS_SCOPES || "offline_access Files.ReadWrite.All";
 
 export async function refreshAccessToken({ clientId, tenant = "common", refreshToken }) {
   const res = await fetch(`${LOGIN}/${tenant}/oauth2/v2.0/token`, {

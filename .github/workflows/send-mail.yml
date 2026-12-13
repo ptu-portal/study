@@ -1,0 +1,30 @@
+name: Send alert e-mails
+# Sends the queued lesson-change e-mails from your Microsoft 365 mailbox, every 5 minutes (free on public repos).
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: send-mail
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  send:
+    if: ${{ vars.MS_MAIL_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node sync/send-mail.mjs
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://tbgxiltekowfjnedcilo.supabase.co' }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          MS_CLIENT_ID: ${{ secrets.MS_CLIENT_ID }}
+          MS_TENANT: ${{ vars.MS_TENANT || 'common' }}
+          MS_SCOPES: ${{ vars.MS_SCOPES }}

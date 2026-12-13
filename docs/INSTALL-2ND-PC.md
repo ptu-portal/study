@@ -32,7 +32,7 @@ Open your project at supabase.com, then **SQL Editor, New query**, paste the who
 | Situation | What to run |
 |---|---|
 | Brand-new empty Supabase project | `sql/01_FRESH_INSTALL_schema.sql` only. It already contains updates 2 to 7. Then in **Project Settings, Data API, Exposed schemas** add `portal` and save. |
-| The existing PTU project | Only the lines that say NOT RUN, in this order: `sql/upgrades/update-2.sql`, `update-3.sql`, `update-4.sql`, `update-5.sql`, `update-6.sql`, `update-7.sql` |
+| The existing PTU project | Only the lines that say NOT RUN, in this order: `sql/upgrades/update-2.sql`, `update-3.sql`, `update-4.sql`, `update-5.sql`, `update-6.sql`, `update-7.sql`, `update-8.sql` (only if you send alerts from your work mailbox) |
 
 What each update is for: **2** security fix, teachers adding a group, admin tools. **3** moving lessons. **4** extra lessons and the change list for all teachers. **5** editable sign-in page. **6** fixes saving the sign-in page. **7** Student ID logins and e-mail alerts.
 
@@ -110,3 +110,13 @@ This package contains student names, university e-mail addresses and passwords (
 | Sign-in says wrong username or password | Use the Student ID (`U000132`), not the old group-number login; check `PTU_Portal_logins_PRIVATE_v2.csv` |
 | The page stays blank | Press Ctrl+F5. Make sure the black window of START-PORTAL.bat is still open |
 | Port 8080 already used | Put `PORT=8090` in `.env` and start again |
+
+## Send alerts from your own Microsoft 365 work mailbox (no DNS or IT needed)
+
+1. Run `update-8.sql` in Supabase.
+2. Complete the OneDrive connection (README: Entra app registration, secrets `MS_CLIENT_ID` and `SUPABASE_SERVICE_KEY`). Add the delegated permission **Mail.Send** to the app.
+3. GitHub → Settings → Secrets and variables → Actions → Variables: `MS_SCOPES` = `offline_access Files.ReadWrite.All Mail.Send`, `MS_MAIL_ENABLED` = `true`.
+4. Run the **OneDrive login** workflow and sign in with your work account.
+5. Admin → Settings → E-mail alerts: choose "My Microsoft 365 work mailbox", switch on, save, send a test. Mail leaves within 5 minutes, sent as you.
+
+If your tenant blocks the consent, IT must approve the app once. There is no way around that.

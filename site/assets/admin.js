@@ -783,6 +783,8 @@ function mailPage() {
   return page("E-mail alerts", "Tell students and staff by e-mail when a lesson is moved", "", `
   <section class="card"><form data-admin-form="save-mail" class="form" id="mail-form">
     ${ck("enabled", "<b>Send e-mails when a lesson is moved or put back</b>")}
+    <label>Send e-mails with<select name="provider"><option value="microsoft"${s.provider === "microsoft" ? " selected" : ""}>My Microsoft 365 work mailbox${s.ms_account ? " (" + esc(s.ms_account) + ")" : ""}</option><option value="brevo"${s.provider !== "microsoft" ? " selected" : ""}>Brevo (free service)</option></select></label>
+    ${s.provider === "microsoft" ? `<p class="muted small">Mail goes out from the connected work mailbox within 5 minutes. ${s.pending ? `<b>${s.pending}</b> waiting to be sent.` : ""} The Brevo key and sender below are not used.</p>` : ""}
     <div class="f2"><label>Brevo API key <small class="muted">${s.has_key ? "(saved; type a new one to replace it)" : "(not saved yet)"}</small><input name="api_key" type="password" autocomplete="off" placeholder="${s.has_key ? "••••••••••••" : "xkeysib-…"}"></label>
     <label>Website address in the e-mail<input name="site_url" value="${esc(s.site_url || location.origin + location.pathname)}"></label></div>
     <div class="f2"><label>Sender e-mail <small class="muted">(must be verified in Brevo)</small><input name="sender_email" type="email" value="${esc(s.sender_email || "")}" placeholder="academic@pharmatechuni.uz"></label>
@@ -799,6 +801,11 @@ function mailPage() {
     <div class="table-wrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th class="num">People</th><th>Result</th></tr></thead><tbody>
     ${MAIL.log.map((l) => `<tr><td>${esc(new Date(l.at).toLocaleString())}</td><td>${esc(l.subject || l.kind)}</td><td class="num">${l.recipients}</td><td><span class="chip ${l.status === "sent" ? "flag-ok" : l.status === "failed" ? "flag-risk" : "flag-none"}">${esc(l.status)}</span>${l.detail ? ` <small class="muted">${esc(l.detail)}</small>` : ""}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">Nothing sent yet.</td></tr>`}
     </tbody></table></div></section>
+  ${s.provider === "microsoft" ? `<section class="card"><h3>Set up sending from your work mailbox</h3><ol>
+    <li>Do the OneDrive connection steps in the README (Microsoft app registration, <code>MS_CLIENT_ID</code> and <code>SUPABASE_SERVICE_KEY</code> secrets). On the app's <b>API permissions</b> add the delegated permission <b>Mail.Send</b>.</li>
+    <li>In GitHub → Settings → Secrets and variables → Actions → Variables add <code>MS_SCOPES</code> = <code>offline_access Files.ReadWrite.All Mail.Send</code> and <code>MS_MAIL_ENABLED</code> = <code>true</code>.</li>
+    <li>Run the <b>OneDrive login</b> workflow and sign in with your work account. Then switch the alerts on here and send a test.</li></ol>
+    <p class="muted small">E-mails are sent as you, so they pass the university's own spam checks. Microsoft allows about 30 messages a minute, so big groups take a few minutes.</p></section>` : ""}
   <section class="card"><h3>Set up Brevo (free, 300 e-mails a day)</h3><ol>
     <li>Create a free account at <b>brevo.com</b>.</li>
     <li>Go to <b>Senders, domains &amp; dedicated IPs → Senders → Add a sender</b>, enter the address the e-mails should come from and confirm the e-mail Brevo sends you.</li>
@@ -1070,7 +1077,7 @@ async function onSubmit(e) {
       await setSiteContent(c); SC = c; C.S.site = c; await logEdit("Changed the sign-in page"); C.toast("Saved. The sign-in page is updated for everyone.");
     } else if (a === "save-mail") {
       const f2 = new FormData(f), on = (k) => f2.get(k) === "on";
-      await rpc("set_mail_settings", { p: { enabled: on("enabled"), api_key: f2.get("api_key") || "", sender_email: f2.get("sender_email"), sender_name: f2.get("sender_name"), notify_students: on("notify_students"), notify_group_teachers: on("notify_group_teachers"), notify_all_teachers: on("notify_all_teachers"), extra_recipients: f2.get("extra_recipients"), site_url: f2.get("site_url") } });
+      await rpc("set_mail_settings", { p: { enabled: on("enabled"), provider: f2.get("provider"), api_key: f2.get("api_key") || "", sender_email: f2.get("sender_email"), sender_name: f2.get("sender_name"), notify_students: on("notify_students"), notify_group_teachers: on("notify_group_teachers"), notify_all_teachers: on("notify_all_teachers"), extra_recipients: f2.get("extra_recipients"), site_url: f2.get("site_url") } });
       MAIL = null; await logEdit("Changed the e-mail alert settings"); C.toast("Saved");
     } else if (a === "save-settings") {
       let mapping; try { mapping = JSON.parse(v.mapping); } catch (x) { throw new Error("The mapping is not valid JSON: " + x.message); }

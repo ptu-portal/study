@@ -13,7 +13,7 @@ if [ -d data-source ]; then mkdir -p "$STAGE/data-source"; cp data-source/*.xlsx
 mkdir -p "$STAGE/private" "$STAGE/sql/upgrades"
 [ -n "$LOGINS" ] && cp "$LOGINS" "$STAGE/private/PTU_Portal_logins_PRIVATE_v2.csv"
 cp supabase/schema.sql "$STAGE/sql/01_FRESH_INSTALL_schema.sql"
-for n in 2 3 4 5 6 7; do cp supabase/migrations/00${n}_*.sql "$STAGE/sql/upgrades/update-${n}.sql"; done
+for n in 2 3 4 5 6 7 8; do cp supabase/migrations/00${n}_*.sql "$STAGE/sql/upgrades/update-${n}.sql"; done
 cat > "$STAGE/sql/00_check-updates.sql" <<'SQL'
 -- Shows which SQL files have already been run. It only reads; it changes nothing.
 select * from (
@@ -24,6 +24,7 @@ select * from (
   union all select 5, 'update-5.sql (edit the sign-in page)', case when to_regproc('portal.set_site_content') is not null then 'DONE' else 'NOT RUN' end
   union all select 6, 'update-6.sql (fixes saving the sign-in page)', case when to_regproc('portal.set_site_content') is not null and has_function_privilege('authenticated','portal.set_site_content(jsonb)','execute') then 'DONE' else 'NOT RUN' end
   union all select 7, 'update-7.sql (Student ID logins, e-mail alerts)', case when to_regclass('portal.mail_settings') is not null then 'DONE' else 'NOT RUN' end
+  union all select 8, 'update-8.sql (send alerts from your work mailbox)', case when to_regclass('portal.mail_outbox') is not null then 'DONE' else 'NOT RUN' end
 ) t order by n;
 SQL
 cat > "$STAGE/START-HERE.txt" <<'TXT'
