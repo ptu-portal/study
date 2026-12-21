@@ -183,7 +183,11 @@ def collect(args):
                                  "first_name": st["first"], "last_name": st["last"], "middle_name": st["middle"],
                                  "status": st["status"], "programme": st["programme"], "level": str(st["level"] or ""),
                                  "ptu_id": ids[key]["sid"] if key in ids else None})
-        if st["status"] == "Active" or args.include_inactive:
+        same = (st["last"], st["first"], st["middle"])
+        dup = ids and key not in ids and any((a["last"], a["first"], a["middle"]) == same for k, a in at["students"].items() if k in ids)
+        if dup:
+            print(f"  {key} is a second register row of {st['last']} {st['first']} (already has a Student ID login): no login created")
+        if (st["status"] == "Active" or args.include_inactive) and not dup:
             old = f"{st['group'].lower()}-{st['no']:02d}"
             u = uname(ids[key]["sid"].lower() if key in ids else old)   # login = Student ID when the student list is available
             users.append({"username": u, "role": "student", "student_id": key, "display_name": f"{st['last']} {st['first']}", "old_username": old})
